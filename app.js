@@ -30,13 +30,13 @@ const DEFAULT_CONFIG = {
 /* ===== State ===== */
 let COMMON_UNITS = {};
 let POOL_CONFIG = {};
-let GLOBAL_UNIT_IMAGES = {};
-let GLOBAL_UNIT_IMAGE_FOCUS = {};
 let currentPool = '';
 let poolPityState = {};
 let sharedPity = newSharedPity();
 let bulletin = null;
-let originalArt = false;
+let officialArtEnabled = true;
+let resultArtEnabled = false;
+let drawProposal = null;
 let totalCost = 0;
 let totalDraws = 0;
 let sixStarCounts = {};
@@ -115,8 +115,6 @@ function dateTW(date) {
 function normalizeConfig(raw, now = Date.now()) {
     const config = raw || DEFAULT_CONFIG;
     COMMON_UNITS = config.commonUnits || DEFAULT_CONFIG.commonUnits;
-    GLOBAL_UNIT_IMAGES = config.unitImages || {};
-    GLOBAL_UNIT_IMAGE_FOCUS = config.unitImageFocus || {};
     bulletin = parseBulletin(config.official);
     const reported = (bulletin?.events || []).map(event => ({
         key: event.key, title: event.title, tabLabel: event.title, kind: event.kind,
@@ -143,18 +141,242 @@ function normalizeConfig(raw, now = Date.now()) {
     }
 }
 
-function getImageCandidates(unitName, poolKey) {
-    const pool = POOL_CONFIG[poolKey] || {};
-    const explicit = (pool.unitImages && pool.unitImages[unitName]) || GLOBAL_UNIT_IMAGES[unitName];
-    // Original third-party portraits are opt-in, never sourced from announcements.
-    if (!originalArt) return [];
-    if (explicit) return [explicit];
-    return [`images/${unitName}.png`, `images/${unitName}.webp`, `images/${unitName}.jpg`, `images/${unitName}.jpeg`];
+/* ===== Publisher-hosted art (visual metadata only; no requester/draw data) ===== */
+const OFFICIAL_GALLERY = 'https://endfield.gryphline.com/zh-tw/operator';
+const PORTRAIT_BASE = 'https://web-static.hg-cdn.com/endfield/official-v4/_next/static/media/';
+const NOTICE_ART_BASE = 'https://web-static.hg-cdn.com/upload/image/';
+const ART_ALIASES = new Map([['庄方宜', '莊方宜']]);
+const PORTRAITS = new Map([
+    ["伊馮", { file: "yvonne.9695c304.png", codename: "Yvonne" }],
+    ["卡繆", { file: "camille.a26b2443.png", codename: "Camille" }],
+    ["小刻", { file: "sweetpie.b91ebec1.png", codename: "Kay" }],
+    ["弭弗", { file: "mifu.e1d79970.png", codename: "Mi Fu" }],
+    ["提弗洛斯", { file: "typhoea.87cfb4cd.png", codename: "Typhoeus" }],
+    ["梨諾", { file: "liino.8d027d2a.png", codename: "Liino" }],
+    ["洛西", { file: "rossi.c58b721b.png", codename: "Rossi" }],
+    ["湯湯", { file: "tangtang.b5cd99e9.png", codename: "Tangtang" }],
+    ["潔爾佩塔", { file: "gilberta.724f3503.png", codename: "Gilberta" }],
+    ["祀", { file: "jsspsi.19ec05d9.png", codename: "Si" }],
+    ["莊方宜", { file: "zhuangfy.50a608b8.png", codename: "Zhuang Fangyi" }],
+    ["萊萬汀", { file: "laevatain.edd103d4.png", codename: "Laevatain" }],
+    ["訣", { file: "lizhiyan.7ada7b83.png", codename: "Arcane" }],
+]);
+const RESULT_EXTRA_PORTRAITS = new Map([
+    ['明河', 'minghe.372272bd.png'],
+    ['艾爾黛拉', 'ardelia.565c75af.png'],
+    ['餘燼', 'ember.6391acf9.png'],
+    ['別禮', 'lastrite.3860f541.png'],
+    ['黎風', 'lifeng.ef41bc3a.png'],
+    ['駿衛', 'pogranichnik.80f2ddbb.png'],
+    ['佩麗卡', 'prelica.d0bbdb53.png'],
+    ['弧光', 'arclight.e31580d7.png'],
+    ['艾維文娜', 'avywenna.2a592659.png'],
+    ['大潘', 'dapan.7cdb6a4e.png'],
+    ['陳千語', 'chen.b0afd1ba.png'],
+    ['狼衛', 'wulfgard.609a252f.png'],
+    ['賽希', 'xaihi.9ba3eb36.png'],
+    ['晝雪', 'snowshine.bb2c0bdc.png'],
+    ['阿列什', 'alesh.d7f457d2.png'],
+    ['秋栗', 'akekuri.3603d013.png'],
+    ['卡契爾', 'catcher.bc6bcfaa.png'],
+    ['埃特拉', 'estella.38c423af.png'],
+    ['螢石', 'fluorite.5a8add29.png'],
+    ['安塔爾', 'antal.763c87e4.png'],
+]);
+const FULL_PORTRAITS = new Map([
+    ['小刻', 'sweetpie.ad91fcd9.webp'],
+    ['潔爾佩塔', 'gilberta.92aa17d4.png'],
+    ['洛西', 'rossi.b7ae95b5.png']
+]);
+const BANNER_ART = new Map([
+    ['chartered|鍛砧、行囊與蜜糖|小刻', { article: '5204', file: '20261123/bf198a86e01eed12a7f5a31ed8259fd9.png' }],
+    ['refactor|致每一個飄遊之願|潔爾佩塔', { article: '8992', file: '20261123/c82971abefb662374826aaab28097d44.png' }]
+]);
+
+function allowedOfficialImage(url) {
+    if (typeof url !== 'string') return false;
+    return /^https:\/\/web-static\.hg-cdn\.com\/(?:endfield\/official-v4\/_next\/static\/media\/[a-z0-9_-]+\.[a-f0-9]{8}\.(?:png|webp)|upload\/image\/[0-9]{8}\/[a-f0-9]{32}\.png)$/.test(url);
 }
 
-function getImageFocus(unitName, poolKey) {
-    const pool = POOL_CONFIG[poolKey] || {};
-    return (pool.unitImageFocus && pool.unitImageFocus[unitName]) || GLOBAL_UNIT_IMAGE_FOCUS[unitName] || '50% 22%';
+function artForPool(pool) {
+    if (!pool?.featured6) return null;
+    const name = ART_ALIASES.get(pool.featured6) || pool.featured6;
+    const portrait = PORTRAITS.get(name);
+    const banner = BANNER_ART.get([pool.kind, pool.title, name].join('|'));
+    if (!portrait && !banner) return null;
+    const portraitURL = portrait ? PORTRAIT_BASE + portrait.file : '';
+    const fullFile = FULL_PORTRAITS.get(name);
+    const fullURL = fullFile ? PORTRAIT_BASE + fullFile : '';
+    const bannerURL = banner ? NOTICE_ART_BASE + banner.file : '';
+    return {
+        name, codename: portrait?.codename || '',
+        portrait: allowedOfficialImage(portraitURL) ? portraitURL : '',
+        hero: allowedOfficialImage(fullURL) ? fullURL : allowedOfficialImage(portraitURL) ? portraitURL : '',
+        banner: allowedOfficialImage(bannerURL) ? bannerURL : '',
+        gallerySource: OFFICIAL_GALLERY,
+        bannerSource: banner ? NOTICE + banner.article : ''
+    };
+}
+
+function resetOfficialImage(img) {
+    img.onload = img.onerror = null;
+    img.removeAttribute('src');
+    img.classList.remove('is-loaded');
+    img.hidden = true;
+}
+
+function showOfficialImage(img, url, { thumbnail = false, low = false, load, fails } = {}) {
+    resetOfficialImage(img);
+    if (!url || !allowedOfficialImage(url)) return;
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    img.loading = thumbnail ? 'lazy' : 'eager';
+    img.fetchPriority = thumbnail || low ? 'low' : img.id === 'campaignImage' ? 'high' : 'auto';
+    img.hidden = false;
+    img.onload = () => {
+        if (img.getAttribute('src') !== url) return;
+        img.classList.add('is-loaded');
+        load?.();
+    };
+    img.onerror = () => {
+        if (img.getAttribute('src') !== url) return;
+        resetOfficialImage(img);
+        fails?.();
+    };
+    img.src = url;
+}
+
+function renderCampaignArt(pool) {
+    const cover = $('campaignImage'), backdrop = $('bannerArt'), credit = $('artCredit');
+    const fallback = $('artFallback');
+    const art = officialArtEnabled && bulletin ? artForPool(pool) : null;
+    const intended = currentPool;
+    const sources = new Set();
+    let pending = Number(Boolean(art?.hero)) + Number(Boolean(art?.banner));
+    credit.hidden = true;
+    els.characterVisual.dataset.banner = '';
+    function settle(source, success) {
+        if (currentPool !== intended) return;
+        pending--;
+        if (success && source) sources.add(source);
+        const sourceHref = sources.has(art?.bannerSource) ? art.bannerSource : sources.has(art?.gallerySource) ? art.gallerySource : '';
+        credit.hidden = !sourceHref;
+        if (sourceHref) credit.href = sourceHref;
+        if (art?.bannerSource && sources.has(art.bannerSource)) {
+            els.characterVisual.dataset.banner = art.bannerSource === NOTICE + '5204' ? 'kay-composition' : 'notice';
+        }
+        fallback.hidden = sources.size > 0;
+        fallback.textContent = pending > 0 ? '載入官方圖片…' : '官方圖片暫時無法載入';
+    }
+    fallback.hidden = false;
+    fallback.textContent = !officialArtEnabled ? '官方圖片已關閉' : art ? '載入官方圖片…' : '沒有可驗證的官方圖片';
+    cover.classList.toggle('is-full', Boolean(art?.hero && art.hero !== art.portrait));
+    showOfficialImage(cover, art?.hero, {
+        load: () => settle(art.gallerySource, true), fails: () => settle(art.gallerySource, false)
+    });
+    showOfficialImage(backdrop, art?.banner, {
+        load: () => settle(art.bannerSource, true), fails: () => settle(art.bannerSource, false)
+    });
+    $('featuredCodename').textContent = art?.codename || '';
+
+}
+
+/* ===== Optional result portraits ===== */
+// The only caller that schedules requests is a public pool selection or an
+// explicit setting change. Reveal code can see only the decoded pixel cache.
+const RESULT_PORTRAIT_WIDTH = 303;
+const RESULT_PORTRAIT_HEIGHT = 386;
+const RESULT_PORTRAIT_LIMIT = 31;
+const RESULT_CACHE_LIMIT = 36;
+const RESULT_REQUEST_LIMIT = 4;
+const resultPortraits = new Map();
+const resultArtRequests = new Map();
+const failedResultArt = new Set();
+let resultArtPlan = [];
+let resultArtQueue = [];
+
+function resultPortraitPlan(pool) {
+    const names = new Set();
+    for (const tier of [4, 5, 6]) {
+        if (!Array.isArray(pool?.units?.[tier])) continue;
+        for (const name of pool.units[tier]) names.add(ART_ALIASES.get(name) || name);
+    }
+    return [...names].sort().flatMap(name => {
+        const file = PORTRAITS.get(name)?.file || RESULT_EXTRA_PORTRAITS.get(name);
+        const url = file ? PORTRAIT_BASE + file : '';
+        return allowedOfficialImage(url) ? [{ name, url }] : [];
+    }).slice(0, RESULT_PORTRAIT_LIMIT);
+}
+
+function updateResultArtStatus() {
+    const available = officialArtEnabled && Boolean(bulletin);
+    $('resultArtToggle').disabled = !available;
+    $('resultArtStatus').textContent = !available ? '需啟用官方卡池圖片，且公告資料須可核對。'
+        : !resultArtEnabled ? '預設關閉；只在同意後預載卡池公開名單。'
+        : !resultArtPlan.length ? '此卡池沒有可核對的立繪。'
+        : `本池已載入 ${resultArtPlan.filter(({name}) => resultPortraits.has(name)).length} / ${resultArtPlan.length} 張；未載入的結果以文字顯示。`;
+}
+
+function clearResultArt() {
+    for (const img of resultArtRequests.values()) resetOfficialImage(img);
+    resultArtRequests.clear();
+    resultPortraits.clear();
+    failedResultArt.clear();
+    resultArtPlan = resultArtQueue = [];
+}
+
+function prepareResultArt(pool) {
+    if (!officialArtEnabled || !resultArtEnabled || !bulletin) {
+        clearResultArt();
+        updateResultArtStatus();
+        return;
+    }
+    resultArtPlan = resultPortraitPlan(pool);
+    resultArtQueue = resultArtPlan.filter(({name}) => !resultPortraits.has(name)
+        && !resultArtRequests.has(name) && !failedResultArt.has(name));
+    dispatchResultArt();
+}
+
+function dispatchResultArt() {
+    while (resultArtRequests.size < RESULT_REQUEST_LIMIT && resultArtQueue.length) {
+        const {name, url} = resultArtQueue.shift();
+        const img = document.createElement('img');
+        resultArtRequests.set(name, img);
+        const settle = (loaded) => {
+            if (resultArtRequests.get(name) !== img) return;
+            resultArtRequests.delete(name);
+            // The official Catcher portrait is a narrower 281×386.
+            const expectedWidth = name === '卡契爾' ? 281 : RESULT_PORTRAIT_WIDTH;
+            if (loaded && img.naturalWidth === expectedWidth && img.naturalHeight === RESULT_PORTRAIT_HEIGHT) {
+                const pixels = document.createElement('canvas');
+                pixels.width = expectedWidth; pixels.height = RESULT_PORTRAIT_HEIGHT;
+                const ctx = pixels.getContext('2d');
+                if (ctx) {
+                    ctx.drawImage(img, 0, 0);
+                    if (resultPortraits.size >= RESULT_CACHE_LIMIT) resultPortraits.delete(resultPortraits.keys().next().value);
+                    resultPortraits.set(name, pixels);
+                }
+            }
+            if (!resultPortraits.has(name)) failedResultArt.add(name);
+            resetOfficialImage(img);
+            dispatchResultArt();
+        };
+        showOfficialImage(img, url, { low: true, load: () => settle(true), fails: () => settle(false) });
+    }
+    updateResultArtStatus();
+}
+
+function copyResultPortrait(name, className) {
+    if (!officialArtEnabled || !resultArtEnabled) return null;
+    const pixels = resultPortraits.get(ART_ALIASES.get(name) || name);
+    if (!pixels) return null;
+    const canvas = textEl('canvas', className);
+    canvas.width = pixels.width; canvas.height = pixels.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(pixels, 0, 0);
+    return canvas;
 }
 
 /* ===== Persistence ===== */
@@ -162,7 +384,7 @@ function saveState() {
     if (!canPersist) return;
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            currentPool, poolPityState, sharedPity, originalArt, bulletinSource: bulletin?.source,
+            currentPool, poolPityState, sharedPity, officialArtEnabled, resultArtEnabled, bulletinSource: bulletin?.source,
             sharedSixPityNonStandard: sharedPity.chartered.six,
             totalCost, totalDraws, sixStarCounts, historyRecords,
             skipLever: Boolean(els.skipLeverToggle && els.skipLeverToggle.checked)
@@ -210,7 +432,8 @@ function loadState() {
                 six: counter(s.sharedPity?.[group]?.six ?? oldChartered, HARD_PITY_SIX - 1)
             };
         }
-        originalArt = s.originalArt === true;
+        officialArtEnabled = s.officialArtEnabled !== false;
+        resultArtEnabled = s.resultArtEnabled === true;
         totalDraws = counter(s.totalDraws, Math.floor(Number.MAX_SAFE_INTEGER / COST_PER_DRAW));
         totalCost = totalDraws * COST_PER_DRAW;
         for (const [name, stat] of Object.entries(s.sixStarCounts || {})) {
@@ -335,65 +558,30 @@ function textEl(tag, className, text) {
     return node;
 }
 
-function setImageWithFallback(imageEl, candidates, onLoaded, onExhausted) {
-    let idx = 0;
-    const tryNext = () => {
-        if (idx >= candidates.length) { if (onExhausted) onExhausted(); return; }
-        const path = candidates[idx++];
-        imageEl.onload = () => { imageEl.onload = imageEl.onerror = null; if (onLoaded) onLoaded(path); };
-        imageEl.onerror = tryNext;
-        imageEl.src = path;
-    };
-    tryNext();
-}
-
 function setVisualGlow(star) {
-    els.characterVisual.className = 'character-visual' + (star ? ` visual-glow-${Math.min(star, 6)}` : '');
+    els.characterVisual.className = 'character-visual' + (star ? ' visual-glow-' + Math.min(star, 6) : '');
 }
 
-function updateCharacterVisual(unitName, star, poolKey) {
+function updateCharacterVisual(unitName, star) {
     els.characterVisual.dataset.result = 'one';
     els.characterStrip.hidden = true;
-    els.characterStrip.innerHTML = '';
-    els.characterImage.style.objectPosition = getImageFocus(unitName, poolKey);
+    els.characterStrip.replaceChildren();
+    els.characterImage.hidden = true;
     setVisualGlow(star);
-    setImageWithFallback(els.characterImage, getImageCandidates(unitName, poolKey),
-        () => {
-            els.characterImage.hidden = false;
-            els.characterPlaceholder.textContent = '';
-            els.characterCaption.textContent = `★${star} ${unitName}`;
-            els.characterCaption.style.display = 'inline-flex';
-        },
-        () => {
-            els.characterImage.hidden = true;
-            els.characterImage.removeAttribute('src');
-            els.characterPlaceholder.textContent = unitName;
-            els.characterCaption.textContent = `★${star} ${unitName}`;
-            els.characterCaption.style.display = 'inline-flex';
-        });
+    els.characterCaption.textContent = '★' + star + ' ' + unitName;
+    els.characterCaption.style.display = 'inline-flex';
 }
 
-function updateCharacterStrip(records, poolKey) {
+function updateCharacterStrip(records) {
     els.characterVisual.dataset.result = 'ten';
-    els.characterImage.onload = els.characterImage.onerror = null;
     els.characterImage.hidden = true;
-    els.characterImage.removeAttribute('src');
     els.characterCaption.style.display = 'none';
-    els.characterPlaceholder.textContent = '';
-    els.characterStrip.innerHTML = '';
+    els.characterStrip.replaceChildren();
     els.characterStrip.hidden = false;
     setVisualGlow(0);
-
-    records.slice(0, 10).forEach((record) => {
-        const tile = textEl('div', `character-tile rarity-${record.star}`);
-        const img = textEl('img', 'character-tile-image');
-        img.alt = `★${record.star} ${record.result}`;
-        img.style.objectPosition = getImageFocus(record.result, poolKey);
-        const fallback = textEl('div', 'character-tile-fallback', `★${record.star}\n${record.result}`);
-        setImageWithFallback(img, getImageCandidates(record.result, poolKey),
-            () => { img.hidden = false; fallback.style.display = 'none'; },
-            () => { img.hidden = true; fallback.style.display = 'flex'; });
-        tile.append(img, fallback);
+    records.slice(0, 10).forEach(record => {
+        const tile = textEl('div', 'character-tile rarity-' + record.star);
+        tile.appendChild(textEl('div','character-tile-fallback','★' + record.star + '\n' + record.result));
         els.characterStrip.appendChild(tile);
     });
 }
@@ -511,12 +699,22 @@ function renderPoolTabs() {
     const ordered = [...all.filter(p => p.event && p.event.source === bulletin?.source),
         ...all.filter(p => p.kind === 'standard'),
         ...all.filter(p => p.kind !== 'standard' && (!p.event || p.event.source !== bulletin?.source))];
-    for (const pool of ordered) {
+    for (const [slot, pool] of ordered.entries()) {
         const tab = textEl('button', 'pool-tab');
         tab.tabIndex = pool.key === currentPool ? 0 : -1;
         tab.type = 'button';
         tab.dataset.pool = pool.key;
+        tab.dataset.kind = pool.kind;
+        tab.dataset.portrait = String(slot % 4);
+        tab.title = pool.title;
         tab.setAttribute('aria-pressed', String(pool.key === currentPool));
+        const art = officialArtEnabled && bulletin && pool.event?.source === bulletin.source ? artForPool(pool) : null;
+        if (art?.portrait) {
+            const thumb = textEl('img','pool-thumb');
+            thumb.alt = '';
+            showOfficialImage(thumb, art.portrait, { thumbnail: true });
+            tab.appendChild(thumb);
+        }
         tab.append(textEl('span', 'pool-tab-sub', bannerStatus(pool, bulletin) + ' / ' + TYPES[pool.kind]),
                    textEl('strong', 'pool-tab-label', pool.featured6 || '基礎尋訪'),
                    textEl('span', 'pool-tab-title', pool.tabLabel));
@@ -533,7 +731,10 @@ function showCampaign(pool) {
     els.characterCaption.style.display = 'none';
     els.characterPlaceholder.textContent = pool.featured6 || '常駐';
     els.characterVisual.dataset.result = 'campaign';
+    els.characterVisual.dataset.kind = pool.kind;
+    $('featuredName').textContent = pool.featured6 || '基礎尋訪';
     $('campaignTag').textContent = pool.featured6 ? '★★★★★★  /  PICK UP' : 'STANDARD  /  06';
+    renderCampaignArt(pool);
     setVisualGlow(0);
 }
 
@@ -576,6 +777,7 @@ function switchPool(poolKey) {
     });
     showCampaign(pool);
     showMetadata(pool);
+    prepareResultArt(pool);
     updatePityIndicator();
     saveState();
 }
@@ -586,7 +788,7 @@ function bumpSixStar(name, field) {
     sixStarCounts[name][field] += 1;
 }
 
-function commitBatch(batch, pool, { reveal = true } = {}) {
+function commitBatch(batch, pool, { reveal = true, announceNow = !reveal } = {}) {
     poolPityState[pool.key] = batch.pity;
     if (sharedPity[pool.kind]) {
         sharedPity[pool.kind] = { five: batch.pity.drawsWithoutFive, six: batch.shared };
@@ -606,17 +808,18 @@ function commitBatch(batch, pool, { reveal = true } = {}) {
     }));
     historyRecords = [...added.reverse(), ...historyRecords].slice(0, HISTORY_LIMIT);
 
-    if (batch.records.length >= 10) updateCharacterStrip(batch.records, currentPool);
+    if (batch.records.length >= 10) updateCharacterStrip(batch.records);
     else if (batch.records.length) {
         const best = batch.records.reduce((a, b) => (b.star > a.star ? b : a));
-        updateCharacterVisual(best.result, best.star, currentPool);
+        updateCharacterVisual(best.result, best.star);
     }
 
     renderSixStarStats();
     renderHistory();
     updatePityIndicator();
     updateCostBadge();
-    announce(batch.records);
+    if (announceNow) announce(batch.records);
+    else els.liveRegion.textContent = '';
     saveState();
     if (reveal) showReveal(batch.records, pool);
 }
@@ -630,10 +833,23 @@ function announce(records) {
 }
 
 function drawInProgress() {
-    return pending !== null || podTimer !== null || revealOpen;
+    return drawProposal !== null || pending !== null || podTimer !== null || revealOpen;
 }
 
-function gacha(times) {
+function requestDraw(times) {
+    if (![1, 10].includes(times) || !POOL_CONFIG[currentPool] || drawInProgress()) return;
+    if (els.skipLeverToggle.checked) { gacha(times); return; }
+    const dialog = $('spendDialog');
+    const cost = (times * COST_PER_DRAW).toLocaleString('zh-TW');
+    drawProposal = { times, trigger: document.activeElement };
+    dialog.returnValue = '';
+    $('spendText').textContent = '是否使用 ' + cost + ' 模擬嵌晶玉進行尋訪？';
+    $('spendAmount').textContent = times === 1 ? '01 / 尋訪一次' : '10 / 尋訪十次';
+    dialog.showModal();
+    $('confirmSpend').focus({ preventScroll: true });
+}
+
+function gacha(times, trigger = document.activeElement) {
     const pool = POOL_CONFIG[currentPool];
     if (!pool || drawInProgress()) return;
     const pity = visiblePity(pool, poolPityState[currentPool], sharedPity);
@@ -642,7 +858,7 @@ function gacha(times) {
     if (els.skipLeverToggle.checked) { commitBatch(batch, pool, { reveal: false }); return; }
 
     pending = batch;
-    drawTrigger = document.activeElement;
+    drawTrigger = trigger;
     els.main.inert = true;
     els.lever.style.transition = 'none';
     els.lever.style.transform = 'rotate(0deg)';
@@ -651,47 +867,59 @@ function gacha(times) {
     els.lever.focus({ preventScroll: true });
 }
 
-function executeDraw() {
+function executeDraw(skipDrop = false) {
     els.pullOverlay.style.display = 'none';
     clearLeverGlow();
     if (!pending) return;
     const batch = pending;
     pending = null;
     const pool = POOL_CONFIG[currentPool];
-    commitBatch(batch, pool, { reveal: false });
-    playPodTransition(batch, pool);
+    commitBatch(batch, pool, { reveal: false, announceNow: false });
+    if (skipDrop) showReveal(batch.records, pool, true);
+    else playPodTransition(batch, pool);
 }
 
-/* Orbital drop-pod segment between the switch and the reveal,
-   mirroring the in-game sequence. Click to skip. */
+/* Orbital drop-pod segment between the switch and the reveal.
+   The explicit skip control always goes directly to the committed results. */
+const ORBIT_RUN_MS = 2750;
+const SWITCH_LATCH_MS = 360;
 let podTimer = null;
 function playPodTransition(batch, pool) {
     const reduced = typeof window !== 'undefined' && window.matchMedia
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || !els.podOverlay) { showReveal(batch.records, pool); return; }
+    const setShot = (name) => {
+        els.podOverlay.dataset.shot = name;
+        for (const shot of els.podOverlay.querySelectorAll('.pod-shot')) shot.hidden = shot.dataset.shot !== name;
+    };
+    setShot('orbit');
     els.podOverlay.hidden = false;
-    els.podOverlay.focus({ preventScroll: true });
+    $('podSkip').focus({ preventScroll: true });
     els.podOverlay.dataset.star = String(batch.maxStar);
     els.podOverlay.classList.remove('landed');
     void els.podOverlay.offsetWidth;
     els.podOverlay.classList.add('landed');
-    const finish = () => {
+    const cuts = [
+        setTimeout(() => setShot('descent'), 550),
+        setTimeout(() => setShot('ground'), 1740)
+    ];
+    const skipButton = $('podSkip');
+    const finish = (instant) => {
+        cuts.forEach(clearTimeout);
         clearTimeout(podTimer);
         podTimer = null;
         els.podOverlay.hidden = true;
-        els.podOverlay.removeEventListener('click', finish);
-        els.podOverlay.removeEventListener('keydown', skip);
-        showReveal(batch.records, pool);
+        skipButton.removeEventListener('click', jump);
+        els.podOverlay.removeEventListener('keydown', skipKey);
+        showReveal(batch.records, pool, instant);
     };
-    const skip = (event) => {
-        if (['Escape', 'Enter', ' '].includes(event.key)) {
-            event.preventDefault();
-            finish();
-        }
+    const jump = () => finish(true);
+    const skipKey = (event) => {
+        if (event.key === 'Escape') { event.preventDefault(); jump(); }
     };
-    els.podOverlay.addEventListener('keydown', skip);
-    els.podOverlay.addEventListener('click', finish);
-    podTimer = setTimeout(finish, 1550);
+    els.podOverlay.addEventListener('keydown', skipKey);
+    skipButton.addEventListener('click', jump);
+    podTimer = setTimeout(() => finish(false), ORBIT_RUN_MS);
 }
 
 function cancelDraw() {
@@ -721,149 +949,181 @@ function resetTracking() {
 
 /* ===== Reveal演出 ===== */
 let revealOpen = false;
-let revealTimers = [];
+let revealBatch = null;
+let revealTimer = null;
+const RARITY_SCAN_MS = 660;
+const CHAMBER_LIGHTS_MS = 295;
 
-function clearRevealTimers() { revealTimers.forEach(clearTimeout); revealTimers = []; }
+function cancelRevealTimer() {
+    clearTimeout(revealTimer);
+    revealTimer = null;
+}
+
+function afterRevealDelay(callback, ms) {
+    cancelRevealTimer();
+    revealTimer = setTimeout(() => {
+        revealTimer = null;
+        callback();
+    }, ms);
+}
 
 function rarityLabel(star) { return '★'.repeat(star); }
 
-function buildRevealImage(record, poolKey, className) {
+// Result rendering never sets an image URL or fetches; it draws already-decoded pixels.
+function buildRevealMark(record, className) {
     const wrap = textEl('div', className);
-    const img = textEl('img', className + '-img');
-    img.alt = record.result;
-    img.style.objectPosition = getImageFocus(record.result, poolKey);
-    const fallback = textEl('div', className + '-fallback', record.result);
-    setImageWithFallback(img, getImageCandidates(record.result, poolKey),
-        () => { img.hidden = false; fallback.style.display = 'none'; },
-        () => { img.hidden = true; fallback.style.display = 'flex'; });
-    wrap.append(img, fallback);
+    wrap.setAttribute('aria-hidden', 'true');
+    const portrait = copyResultPortrait(record.result, className + '-img');
+    wrap.classList.toggle('has-publisher-portrait', Boolean(portrait));
+    wrap.appendChild(portrait || textEl('span', 'reveal-mark', '0' + record.star));
     return wrap;
 }
 
-function showReveal(records, pool) {
-    if (!els.revealOverlay) return;
-    clearRevealTimers();
+function showReveal(records, pool, instant = false) {
+    if (!els.revealOverlay || !records.length) return;
+    cancelRevealTimer();
     revealOpen = true;
+    revealBatch = { records, index: 0 };
     els.revealOverlay.hidden = false;
-    els.revealOverlay.dataset.maxStar = String(Math.max(...records.map((r) => r.star)));
-    els.revealPool.textContent = pool ? pool.title : '';
-    els.revealStage.innerHTML = '';
+    els.revealPool.textContent = els.revealPool.title = pool ? pool.title : '';
     els.revealClose.hidden = true;
-
-    const reduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (records.length === 1) {
-        els.revealSkip.hidden = true;
-        const single = buildSingleReveal(records[0]);
-        els.revealStage.appendChild(single);
-        revealTimers.push(setTimeout(() => single.classList.add('lit'), reduced ? 0 : 650));
-        els.revealClose.hidden = false;
-        els.revealClose.focus({ preventScroll: true });
-        return;
-    }
-
-    els.revealSkip.hidden = false;
-    els.revealSkip.focus({ preventScroll: true });
-    const strips = records.map((record) => buildRevealStrip(record));
-    strips.forEach((st) => els.revealStage.appendChild(st));
-    let litCount = 0;
-    const lightStrip = (i) => {
-        if (!strips[i] || strips[i].classList.contains('lit')) return;
-        strips[i].classList.add('lit');
-        if (records[i].star >= 5) flashRarity(records[i].star);
-        litCount += 1;
-        if (litCount >= strips.length) presentSixStars(records, strips);
-    };
-    strips.forEach((strip, i) => strip.addEventListener('click', () => lightStrip(i)));
-    if (reduced) { finishReveal(); return; }
-    strips.forEach((_, i) => revealTimers.push(setTimeout(() => lightStrip(i), 600 + i * 430)));
+    els.revealAnnounce.textContent = '';
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || instant) { finishReveal(); return; }
+    showCurrentCard();
 }
 
-/* After all strips are lit, each 6-star gets a full-screen presentation,
-   then the view returns to the lit strip summary. */
-function presentSixStars(records, strips) {
-    const sixes = records.filter((r) => r.star === 6);
-    if (!sixes.length) { finishReveal(); return; }
-    els.revealSkip.hidden = true;
-    els.revealClose.hidden = false;
-    els.revealClose.focus({ preventScroll: true });
-    let idx = 0;
-    const next = () => {
-        if (idx >= sixes.length) {
-            els.revealStage.innerHTML = '';
-            strips.forEach((st) => els.revealStage.appendChild(st));
-            finishReveal();
-            return;
-        }
-        const splash = buildSingleReveal(sixes[idx]);
-        idx += 1;
-        els.revealStage.innerHTML = '';
-        els.revealStage.appendChild(splash);
-        revealTimers.push(setTimeout(() => splash.classList.add('lit'), 60));
-        revealTimers.push(setTimeout(next, 2100));
-        splash.addEventListener('click', () => { clearRevealTimers(); next(); });
-    };
-    revealTimers.push(setTimeout(next, 650));
+function showCurrentCard() {
+    if (!revealBatch) return;
+    const {records, index} = revealBatch;
+    const record = records[index];
+    const preview = $('rarityPreview');
+    els.revealOverlay.dataset.scene = 'scan';
+    els.revealOverlay.dataset.cardStar = String(record.star);
+    els.revealOverlay.dataset.cardIndex = String(index + 1);
+    els.revealStage.replaceChildren();
+    $('resultHints').textContent = records.length === 1 ? '模擬結果' : `第 ${index + 1} / ${records.length} 位`;
+    els.revealAnnounce.textContent = '';
+    preview.replaceChildren(...Array.from({length:record.star}, () => textEl('span','rarity-sigil','◆')));
+    preview.hidden = false;
+    els.revealNext.hidden = true;
+    els.revealSkip.hidden = false;
+    els.revealSkip.focus({ preventScroll: true });
+
+    // 1.7 footage shows each operator's rarity, then their chamber, in draw order.
+    // The browser's explicit Next control and transition duration are local UI choices.
+    afterRevealDelay(() => {
+        preview.hidden = true;
+        const chamber = setChamber(record);
+        afterRevealDelay(() => {
+            chamber.classList.add('lit');
+            els.revealAnnounce.textContent = `第 ${index + 1} 位，${record.star} 星 ${record.result}`;
+            if (records.length === 1) {
+                els.revealSkip.hidden = true;
+                els.revealClose.hidden = false;
+                els.revealClose.focus({ preventScroll: true });
+            } else {
+                els.revealNext.textContent = index === records.length - 1 ? '查看十抽結果' : '下一位';
+                els.revealNext.hidden = false;
+                els.revealNext.focus({ preventScroll: true });
+            }
+        }, CHAMBER_LIGHTS_MS);
+    }, RARITY_SCAN_MS);
+}
+
+function setChamber(record) {
+    els.revealOverlay.dataset.scene = 'chamber';
+    const chamber = buildSingleReveal(record);
+    els.revealStage.replaceChildren(chamber);
+    return chamber;
+}
+
+function advanceReveal() {
+    if (!revealBatch || els.revealNext.hidden || els.revealOverlay.dataset.scene !== 'chamber') return;
+    if (revealBatch.index >= revealBatch.records.length - 1) { finishReveal(); return; }
+    revealBatch.index++;
+    showCurrentCard();
+}
+
+function exposeStrip(strip) {
+    strip.classList.add('lit');
+    strip.querySelector('.reveal-strip-meta').removeAttribute('aria-hidden');
+    strip.setAttribute('aria-label', strip.dataset.resultLabel);
 }
 
 function buildSingleReveal(record) {
     const root = textEl('div', `reveal-single rarity-${record.star}`);
     const info = textEl('div', 'reveal-single-info');
-    info.append(
-        textEl('div', 'reveal-stars', rarityLabel(record.star)),
-        textEl('div', 'reveal-name', record.result),
-        textEl('div', 'reveal-sub', record.star === 6 ? '六星幹員' : record.star === 5 ? '五星幹員' : '四星幹員')
-    );
+    const designation = textEl('div', 'reveal-nameplate');
+    designation.append(textEl('span','reveal-sub',record.star + ' 星幹員'), textEl('strong','reveal-name',record.result));
     if (record.isNew) info.appendChild(textEl('div', 'reveal-badge new', 'NEW'));
+    info.append(designation, textEl('div', 'reveal-stars', rarityLabel(record.star)));
     if (record.tokenObtained) info.appendChild(textEl('div', 'reveal-badge token', `信物 M+${record.tokenIndex}`));
-    root.append(buildRevealImage(record, currentPool, 'reveal-single-art'), info);
+    const room = textEl('div','chamber-structure');
+    room.setAttribute('aria-hidden','true');
+    room.append(textEl('i','chamber-ring'),textEl('i','chamber-bulkhead'),textEl('i','chamber-floor'),textEl('i','chamber-sweep'));
+    root.append(room, buildRevealMark(record, 'reveal-single-art'), info);
     return root;
 }
 
-function buildRevealStrip(record) {
+function buildRevealStrip(record, index) {
     const strip = textEl('div', `reveal-strip rarity-${record.star}`);
-    strip.setAttribute('role', 'button');
-    strip.tabIndex = 0;
-    strip.setAttribute('aria-label', `揭示 ${record.star} 星 ${record.result}`);
-    strip.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            strip.click();
-        }
-    });
-    const art = buildRevealImage(record, currentPool, 'reveal-strip-art');
+    strip.setAttribute('role', 'group');
+    strip.dataset.resultLabel = `第 ${index + 1} 個結果：${record.star} 星 ${record.result}` +
+        (record.isNew ? '，首次獲得' : '') +
+        (record.tokenObtained ? `，信物 M+${record.tokenIndex}` : '');
+    const art = buildRevealMark(record, 'reveal-strip-art');
     const meta = textEl('div', 'reveal-strip-meta');
-    meta.append(
-        textEl('span', 'reveal-strip-stars', rarityLabel(record.star)),
-        textEl('span', 'reveal-strip-name', record.result)
-    );
-    if (record.isNew) meta.appendChild(textEl('span', 'reveal-badge new small', 'NEW'));
-    if (record.tokenObtained) meta.appendChild(textEl('span', 'reveal-badge token small', `M+${record.tokenIndex}`));
+    meta.setAttribute('aria-hidden', 'true');
+    const position = textEl('span', 'reveal-strip-ordinal', String(index + 1).padStart(2,'0'));
+    position.setAttribute('aria-hidden', 'true');
+    meta.append(position, textEl('span', 'reveal-strip-stars', rarityLabel(record.star)),
+        textEl('span', 'reveal-strip-name', record.result));
+    const flags = textEl('div', 'reveal-strip-flags');
+    if (record.isNew) flags.appendChild(textEl('span', 'reveal-badge new small', 'NEW'));
+    if (record.tokenObtained) flags.appendChild(textEl('span', 'reveal-badge token small', `M+${record.tokenIndex}`));
+    meta.appendChild(flags);
     strip.append(art, meta);
     return strip;
 }
 
-function flashRarity(star) {
-    els.revealOverlay.classList.remove('flash-5', 'flash-6');
-    void els.revealOverlay.offsetWidth;
-    els.revealOverlay.classList.add(`flash-${star}`);
-}
-
 function finishReveal() {
-    clearRevealTimers();
-    els.revealStage.querySelectorAll('.reveal-strip').forEach((c) => c.classList.add('lit'));
+    if (!revealBatch) return;
+    cancelRevealTimer();
+    const {records} = revealBatch;
+    $('rarityPreview').hidden = true;
+    delete els.revealOverlay.dataset.cardStar;
+    delete els.revealOverlay.dataset.cardIndex;
+    if (records.length === 1) {
+        setChamber(records[0]).classList.add('lit');
+        $('resultHints').textContent = '模擬結果';
+    } else {
+        els.revealOverlay.dataset.scene = 'cards';
+        const strips = records.map(buildRevealStrip);
+        strips.forEach(exposeStrip);
+        els.revealStage.replaceChildren(...strips);
+        $('resultHints').textContent = '模擬結果 · 依抽取順序';
+    }
+    els.revealAnnounce.textContent = `已揭示 ${records.length} 位，顯示結果`;
+    els.revealNext.hidden = true;
     els.revealSkip.hidden = true;
     els.revealClose.hidden = false;
     els.revealClose.focus({ preventScroll: true });
 }
 
 function closeReveal() {
-    clearRevealTimers();
+    cancelRevealTimer();
     revealOpen = false;
+    revealBatch = null;
+    $('rarityPreview').hidden = true;
     els.main.inert = false;
     drawTrigger?.focus({ preventScroll: true });
     drawTrigger = null;
-    if (els.revealOverlay) els.revealOverlay.hidden = true;
+    if (els.revealOverlay) {
+        els.revealOverlay.hidden = true;
+        els.revealAnnounce.textContent = '';
+        els.revealStage.replaceChildren();
+    }
 }
 
 /* ===== Lever ===== */
@@ -900,7 +1160,7 @@ function computeSwitchAngle(deltaY) {
 }
 
 function setSwitchAngle(deg, animate) {
-    els.lever.style.transition = animate ? 'transform 0.28s cubic-bezier(0.3, 1.4, 0.5, 1)' : 'none';
+    els.lever.style.transition = animate ? 'transform 300ms cubic-bezier(.3,.16,.23,.97)' : 'none';
     els.lever.style.transform = `rotate(${deg}deg)`;
 }
 
@@ -913,7 +1173,20 @@ function fireSwitch() {
         els.pullOverlay.classList.remove('switch-fired');
         executeDraw();
         setSwitchAngle(0, false);
-    }, 240);
+    }, SWITCH_LATCH_MS);
+}
+
+// Custom full-screen stages lock their focus without affecting the native dialogs.
+function keepFocusInside(overlay) {
+    overlay.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        const targets = [...overlay.querySelectorAll('button, [tabindex="0"]')]
+            .filter(node => !node.hidden && !node.disabled && node.getClientRects().length);
+        const first = targets[0];
+        const last = targets.at(-1);
+        if (event.shiftKey && event.target === first && last) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && event.target === last && first) { event.preventDefault(); first.focus(); }
+    });
 }
 
 function setupLeverControls() {
@@ -943,7 +1216,18 @@ function setupLeverControls() {
     els.lever.addEventListener('pointercancel', endDrag);
     els.lever.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (pending) fireSwitch(); }
-        if (e.key === 'Escape') cancelDraw();
+    });
+    $('pullConfirm').addEventListener('click', fireSwitch);
+    $('pullSkip').addEventListener('click', () => {
+        if (!pending) return;
+        clearTimeout(switchTimer);
+        switchTimer = null;
+        els.pullOverlay.classList.remove('switch-fired');
+        executeDraw(true);
+    });
+    $('pullCancel').addEventListener('click', cancelDraw);
+    els.pullOverlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); cancelDraw(); }
     });
     els.pullOverlay.addEventListener('pointerdown', (e) => {
         if (e.target === els.pullOverlay) cancelDraw();
@@ -954,7 +1238,7 @@ function setupLeverControls() {
 async function initApp() {
     ['sidebar', 'characterVisual', 'characterImage', 'characterStrip', 'characterPlaceholder',
      'characterCaption', 'infoPanel', 'infoTitle', 'infoSubtitle', 'infoText', 'pityIndicator',
-     'sixStarStats', 'historyList', 'costBadge', 'lever', 'skipLeverToggle', 'liveRegion', 'revealStage', 'revealPool', 'revealSkip', 'revealClose']
+     'sixStarStats', 'historyList', 'costBadge', 'lever', 'skipLeverToggle', 'liveRegion', 'revealStage', 'revealPool', 'revealSkip', 'revealNext', 'revealClose', 'revealAnnounce']
         .forEach((id) => { els[id] = $(id); });
     els.main = document.querySelector('.main-container');
     els.exportHistory = $('exportHistory');
@@ -979,11 +1263,26 @@ async function initApp() {
         canPersist = false;
         $('storageWarning').hidden = false;
     }
-    $('legacyArt').checked = originalArt;
-    $('legacyArt').addEventListener('change', (event) => {
-        originalArt = event.target.checked;
-        showCampaign(POOL_CONFIG[currentPool]);
+    $('officialArtToggle').checked = officialArtEnabled;
+    $('officialArtToggle').addEventListener('change', (event) => {
+        officialArtEnabled = event.target.checked;
+        if (!POOL_CONFIG[currentPool]) return;
+        renderPoolTabs();
+        switchPool(currentPool);
+    });
+    $('resultArtToggle').checked = resultArtEnabled;
+    $('resultArtToggle').addEventListener('change', (event) => {
+        resultArtEnabled = event.target.checked;
+        prepareResultArt(POOL_CONFIG[currentPool]);
         saveState();
+    });
+    $('cancelSpend').addEventListener('click', () => $('spendDialog').close('cancel'));
+    $('confirmSpend').addEventListener('click', () => $('spendDialog').close('confirm'));
+    $('spendDialog').addEventListener('close', event => {
+        const proposal = drawProposal;
+        drawProposal = null;
+        if (proposal && event.currentTarget.returnValue === 'confirm') gacha(proposal.times, proposal.trigger);
+        else proposal?.trigger?.focus({ preventScroll: true });
     });
     $('openHistory').addEventListener('click', () => $('historyDialog').showModal());
     $('openRules').addEventListener('click', () => $('rulesDialog').showModal());
@@ -1014,23 +1313,36 @@ async function initApp() {
     setInterval(refreshLabels, 60_000);
 
     document.querySelectorAll('[data-draw]').forEach((btn) => {
-        btn.addEventListener('click', () => gacha(Number(btn.dataset.draw)));
+        btn.disabled = !currentPool;
+        btn.addEventListener('click', () => requestDraw(Number(btn.dataset.draw)));
     });
     $('resetBtn').addEventListener('click', resetTracking);
     els.revealSkip.addEventListener('click', finishReveal);
+    els.revealNext.addEventListener('click', advanceReveal);
     els.revealClose.addEventListener('click', closeReveal);
-    els.revealOverlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReveal(); });
+    els.revealOverlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            if (e.repeat) return;
+            if (els.revealClose.hidden) finishReveal();
+            else closeReveal();
+        } else if (e.key === 'ArrowRight' && !els.revealNext.hidden && !e.repeat) {
+            e.preventDefault();
+            advanceReveal();
+        }
+    });
     els.skipLeverToggle.addEventListener('change', saveState);
 
     updateCostBadge();
     renderSixStarStats();
     renderHistory();
     setupLeverControls();
+    [els.pullOverlay, els.podOverlay, els.revealOverlay].forEach(keepFocusInside);
 }
 
 if (typeof document !== 'undefined') initApp();
 
 /* Node test hook (no-op in browser) */
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parseBulletin, bannerStatus, visiblePity, nextSixRate, historyCSV, restorePity, computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
+    module.exports = { artForPool, allowedOfficialImage, resultPortraitPlan, parseBulletin, bannerStatus, visiblePity, nextSixRate, historyCSV, restorePity, computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
 }

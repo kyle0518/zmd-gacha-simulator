@@ -79,11 +79,24 @@ test('knife switch: drag angle has resistance and clamps at max', () => {
     assert.ok(SWITCH_TRIGGER_ANGLE < 68);
 });
 
-test('legacy portraits and face focus points are still selectable', () => {
+test('publisher portraits are bound to known operators and announcement art to the exact banner', () => {
+    const { artForPool, allowedOfficialImage } = require('../app.js');
     for (const pool of Object.values(pools)) {
-        if (!pool.featured6 || pool.event) continue;
-        assert.ok(config.unitImages[pool.featured6], `${pool.featured6} missing unitImages`);
-        assert.ok(config.unitImageFocus[pool.featured6], `${pool.featured6} missing unitImageFocus`);
+        if (!pool.featured6) continue;
+        const result = artForPool(pool);
+        assert.ok(result && allowedOfficialImage(result.portrait) && allowedOfficialImage(result.hero), pool.featured6);
+    }
+    const kay = Object.values(pools).find(p => p.featured6 === '小刻');
+    assert.ok(kay && artForPool(kay).banner);
+    assert.match(artForPool(kay).hero, /sweetpie\.ad91fcd9\.webp$/);
+    assert.equal(artForPool(kay).bannerSource, 'https://endfield.gryphline.com/zh-tw/news/5204');
+    assert.equal(artForPool({...kay, title: '其他卡池'}).banner, '');
+    assert.equal(artForPool({...kay, featured6: '不存在的幹員'}), null);
+    assert.equal(artForPool(pools.standard), null);
+    for (const bad of ['https://patchwiki.biligame.com/image.png', 'https://web-static.hg-cdn.com.evil.test/x.png',
+        'https://web-static.hg-cdn.com/upload/image/foo.png', 'http://web-static.hg-cdn.com/upload/image/20261123/bf198a86e01eed12a7f5a31ed8259fd9.png',
+        'https://web-static.hg-cdn.com/upload/image/20261123/bf198a86e01eed12a7f5a31ed8259fd9.png?history=private']) {
+        assert.equal(allowedOfficialImage(bad), false);
     }
 });
 
@@ -194,4 +207,17 @@ test('five and six star counters follow the category; the 120 and 240 milestones
     assert.equal(other.drawsWithoutSix, 79);
     assert.equal(visiblePity(standard, saved, groups), saved);
     assert.equal(saved.drawsWithoutFive, 2);
+});
+
+
+test('result art preloads the fixed roster, deduplicates aliases and never guesses unverified art', () => {
+    const { resultPortraitPlan } = require('../app.js');
+    const normal = resultPortraitPlan(standard);
+    assert.equal(normal.length, 19);
+    assert.equal(new Set(normal.map(x => x.url)).size, 19);
+    assert.equal(normal.find(x => x.name === '螢石').url.split('/').at(-1), 'fluorite.5a8add29.png');
+    assert.ok(resultPortraitPlan(renewal).some(x => x.name === '祀'));
+    const plan = resultPortraitPlan({ units: { 6: ['庄方宜','莊方宜','未知幹員','https://example.com/x.png'], 5: ['佩麗卡','佩麗卡'] } });
+    assert.deepEqual(plan.map(x => x.name).sort(), ['佩麗卡', '莊方宜'].sort());
+    assert.ok(plan.every(x => x.url.startsWith('https://web-static.hg-cdn.com/')));
 });

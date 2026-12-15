@@ -1,7 +1,12 @@
-"""Optional end-to-end check: Python + Playwright + Chromium; no remote artwork."""
+"""End-to-end checks with an in-memory image fixture; never contacts the live CDN."""
 import argparse
+import base64
+import re
 import csv
 import io
+import hashlib
+import struct
+import zlib
 import json
 import os
 from functools import partial
@@ -21,14 +26,63 @@ ROOT = Path(__file__).resolve().parents[1]
 KEY = "zmd-gacha-simulator:v2"
 
 
+MOCK_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==")
+OFFICIAL = re.compile(r"https://web-static\.hg-cdn\.com/(?:endfield/official-v4/_next/static/media/"
+                      r"[a-z0-9_-]+\.[a-f0-9]{8}\.(?:png|webp)|upload/image/[0-9]{8}/[a-f0-9]{32}\.png)")
+
+def fixture_rgb(url):
+    return hashlib.sha256(url.encode()).digest()[:3]
+
+
+def roster_png(url):
+    def chunk(name, data):
+        body = name + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    width = 281 if url.endswith("catcher.bc6bcfaa.png") else 303
+    row = b"\x00" + fixture_rgb(url) * width
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 386, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(row * 386))
+            + chunk(b"IEND", b""))
+
+
+def setup_routes(page, url, failures, images, reject_art=False, use_roster=False):
+    def route_request(route):
+        req = route.request
+        if req.url.startswith(url):
+            return route.continue_()
+        if req.resource_type != "image" or not OFFICIAL.fullmatch(req.url):
+            failures.append(req.url)
+            return route.abort()
+        images.append(req.url)
+        if req.header_value("referer") or req.header_value("cookie"):
+            failures.append("Official image request sent a referrer or cookie")
+        if (callable(reject_art) and reject_art(req.url)) or reject_art is True:
+            return route.fulfill(status=403, body="")
+        return route.fulfill(
+            status=200, content_type="image/png",
+            headers={"Access-Control-Allow-Origin": "*"},
+            body=roster_png(req.url) if use_roster else MOCK_PNG)
+
+    page.route("**/*", route_request)
+
+def spend_to_lever(page, draw, click=None):
+    action = click or (lambda loc: loc.click())
+    action(draw)
+    expect(page.locator("#spendDialog")).to_be_visible()
+    expect(page.locator("#confirmSpend")).to_be_focused()
+    action(page.locator("#confirmSpend"))
+    expect(page.locator("#lever")).to_be_focused()
+
+
 def smoke(browser, url, width, height):
     page = browser.new_page(viewport={"width": width, "height": height})
     page.set_default_timeout(5000)
-    errors, external = [], []
-    page.on("request", lambda req: external.append(req.url) if not req.url.startswith(url) else None)
+    errors, external, official_requests = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.route("**/*", lambda route: route.continue_()
-               if route.request.url.startswith(url) else route.abort())
+    setup_routes(page, url, external, official_requests)
     page.goto(url)
     config = json.loads((ROOT / "config.json").read_text())
     source = config["official"]["source"]
@@ -40,9 +94,19 @@ def smoke(browser, url, width, height):
     expect(page.locator("#sourceLink")).to_have_attribute("href", "https://endfield.gryphline.com/zh-tw/news/" + source)
     expect(page.locator("#checkedAt")).to_contain_text("UTC+8")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if page.locator("#campaignImage").get_attribute("src"):
+        expect(page.locator("#campaignImage.is-loaded")).to_be_visible()
+        expect(page.locator("#artCredit")).to_be_visible()
+    else:
+        expect(page.locator("#artFallback")).to_have_text("沒有可驗證的官方圖片")
+    if event["kind"] == "chartered" and event["title"] == "鍛砧、行囊與蜜糖":
+        expect(page.locator("#characterVisual")).to_have_attribute("data-banner", "kay-composition")
+        assert page.locator("#bannerArt").evaluate("(image) => getComputedStyle(image).objectFit") == "cover"
+        if width > 720:
+            assert page.locator("#campaignImage").evaluate("(image) => getComputedStyle(image).maskImage") != "none"
     page.locator("#openRules").click()
     expect(page.locator("#sixRoster")).to_have_text("、".join(event["six"]))
-    expect(page.locator("#legacyArt")).not_to_be_checked()
+    expect(page.locator("#officialArtToggle")).to_be_checked()
     page.keyboard.press("Escape")
     page.locator(".pool-tab.active").focus()
     page.keyboard.press("ArrowRight")
@@ -60,20 +124,26 @@ def smoke(browser, url, width, height):
     # Cancel a fired lever before its transition ends. No stale timer may
     # commit a new preview. Crossing an event boundary is deliberate here.
     draw.click()
+    expect(page.locator("#spendDialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#spendDialog")).to_be_hidden()
+    expect(draw).to_be_focused()
+    expect(badge).to_contain_text("共 0 抽")
+    spend_to_lever(page, draw)
     page.keyboard.press("Enter")
     page.keyboard.press("Escape")
-    ten.click()
+    spend_to_lever(page, ten)
     page.wait_for_timeout(350)
     expect(page.locator("#lever")).to_be_visible()
     expect(badge).to_contain_text("共 0 抽")
     page.keyboard.press("Escape")
-    draw.click()
+    spend_to_lever(page, draw)
     page.keyboard.press("Enter")
     page.keyboard.press("Enter")
-    # The launch animation moves the overlay: click the viewport like a user
-    # instead of waiting for its bounding box to stop moving.
     expect(page.locator("#pod-overlay")).to_be_visible()
-    page.mouse.click(width // 2, height // 2)
+    page.locator("#podSkip").click()
+    expect(page.locator("#revealSkip")).to_be_hidden()
+    expect(page.locator("#rarityPreview")).to_be_hidden()
     page.locator("#revealClose").click()
     expect(badge).to_contain_text("共 1 抽")
     expect(history).to_have_count(1)
@@ -126,7 +196,11 @@ def smoke(browser, url, width, height):
     # A new, unknown operator needs no externally loaded image.
     page.locator(".pool-tab").first.click()
     page.locator("#skipLeverToggle").check()
+    page.wait_for_load_state("networkidle")
+    art_before = len(official_requests)
     ten.click()
+    page.wait_for_load_state("networkidle")
+    assert len(official_requests) == art_before, "A private result initiated a request to the image host"
     expect(page.locator(".character-tile-fallback")).to_have_count(10)
     expect(history.first).to_contain_text(event["title"])
     assert not external, external
@@ -147,12 +221,249 @@ def smoke(browser, url, width, height):
     print(f"{width}x{height}: OK")
 
 
+
+def scenes(browser, url, *, width, height, touch=False, reduced=False):
+    page = browser.new_page(
+        viewport={"width": width, "height": height},
+        has_touch=touch, is_mobile=touch,
+        reduced_motion="reduce" if reduced else "no-preference",
+    )
+    page.set_default_timeout(5000)
+    bad_requests, errors, official_requests = [], [], []
+    page.on("response", lambda response: bad_requests.append(response.url) if response.status >= 400 else None)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    setup_routes(page, url, bad_requests, official_requests)
+    page.goto(url, wait_until="networkidle")
+    # A future official snapshot can add an unverified operator. Exercise an
+    # established historical pool for the art-specific animation regression.
+    page.locator('[data-pool="renewal"]').click()
+    # Advance stage timers explicitly, so slow renders/CI cannot race the pod
+    # timeout or miss the short rare reveal while Playwright checks a control.
+    page.clock.install()
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+    expect(page.locator("#campaignImage.is-loaded")).to_be_visible()
+    assert official_requests
+    expect(page.locator(".unofficial")).to_be_visible()
+    for target in ["#sidebar", "#infoPanel", "#featuredName", "[data-draw='1']", "[data-draw='10']"]:
+        box = page.locator(target).bounding_box()
+        assert box and 0 <= box["x"] and box["x"] + box["width"] <= width + 1, target
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    badge = page.locator("#costBadge")
+    draw = page.locator("[data-draw='10']")
+    click = (lambda locator: locator.tap()) if touch else (lambda locator: locator.click())
+    spend_to_lever(page, draw, click)
+    expect(page.locator("#pullConfirm")).to_be_visible()
+    expect(page.locator("#lever")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#pullSkip")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#pullConfirm")).to_be_focused()
+    click(page.locator("#pullCancel"))
+    expect(draw).to_be_focused()
+    expect(badge).to_contain_text("共 0 抽")
+    # Recreate the recorded ordering pattern: 4★, 4★, featured 6★, then
+    # seven more ordinary slots, with deliberate duplicated operators.
+    page.evaluate("""() => {
+        const rolls = [.5,.99, .5,0, 0,0, .5,0, .5,0, .5,.2, .5,.4, .5,.4, .5,.99, .5,.4];
+        Math.random = () => rolls.length ? rolls.shift() : .5;
+    }""")
+    featured = page.locator("#featuredName").inner_text()
+    expected_names = ["安塔爾", "秋栗", featured, "秋栗", "秋栗", "卡契爾", "埃特拉", "埃特拉", "安塔爾", "埃特拉"]
+    spend_to_lever(page, draw, click)
+    if touch or reduced:
+        click(page.locator("#pullConfirm"))
+    else:
+        grip = page.locator(".arm-grip").bounding_box()
+        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 221, steps=14)
+        page.mouse.up()
+    page.clock.run_for(361)
+    overlay = page.locator("#reveal-overlay")
+    strips = page.locator(".reveal-strip")
+    if not reduced:
+        expect(page.locator("#pod-overlay")).to_have_attribute("data-star", "6")
+        expect(page.locator("#podSkip")).to_be_focused()
+        expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "orbit")
+        page.clock.run_for(550)
+        expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "descent")
+        page.clock.run_for(1190)
+        expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "ground")
+        page.clock.run_for(1000)
+        expect(page.locator("#pod-overlay")).to_be_visible()
+        page.clock.run_for(12)
+        expect(page.locator("#pod-overlay")).to_be_hidden()
+        expect(overlay).to_be_visible()
+        # No highest-rarity spoiler from the presenter, DOM or live region:
+        # the first scanner is 4★ even though the committed batch has 6★.
+        expect(page.locator("#liveRegion")).to_be_empty()
+        art_before_reveals = len(official_requests)
+        for i, name in enumerate(expected_names):
+            star = 6 if i == 2 else 4
+            expect(overlay).to_have_attribute("data-scene", "scan")
+            expect(overlay).to_have_attribute("data-card-index", str(i + 1))
+            expect(overlay).to_have_attribute("data-card-star", str(star))
+            expect(page.locator(".rarity-sigil")).to_have_count(star)
+            expect(page.locator("#revealNext")).to_be_hidden()
+            expect(strips).to_have_count(0)
+            if touch and i == 2:
+                # Skip at the rare scanner, before the current name can appear.
+                click(page.locator("#revealSkip"))
+                page.clock.run_for(2000)
+                break
+            page.clock.run_for(661)
+            expect(overlay).to_have_attribute("data-scene", "chamber")
+            expect(page.locator("#revealNext")).to_be_hidden()
+            page.clock.run_for(296)
+            expect(page.locator(".reveal-single.lit .reveal-name")).to_have_text(name)
+            expect(page.locator("#revealAnnounce")).to_contain_text(name)
+            expect(page.locator("#revealNext")).to_be_focused()
+            if i == 0:
+                page.clock.run_for(15000)
+                expect(page.locator(".reveal-single.lit .reveal-name")).to_have_text(name)
+            if i == len(expected_names) - 1:
+                expect(page.locator("#revealNext")).to_have_text("查看十抽結果")
+            if not touch and i == 0:
+                page.keyboard.press("ArrowRight")
+                page.keyboard.press("ArrowRight")
+                expect(overlay).to_have_attribute("data-card-index", "2")
+            elif not touch and i == 1:
+                page.keyboard.press("Enter")
+            else:
+                click(page.locator("#revealNext"))
+        assert len(official_requests) == art_before_reveals
+    else:
+        expect(page.locator("#pod-overlay")).to_be_hidden()
+        expect(page.locator("#rarityPreview")).to_be_hidden()
+    expect(overlay).to_have_attribute("data-scene", "cards")
+    expect(strips).to_have_count(10)
+    expect(page.locator(".reveal-strip.lit")).to_have_count(10)
+    expect(strips.locator(".reveal-strip-name")).to_have_text(expected_names)
+    expect(strips.nth(2).locator(".reveal-badge.new")).to_have_text("NEW")
+    expect(strips.nth(2)).to_have_attribute("aria-label", "第 3 個結果：6 星 " + featured + "，首次獲得")
+    strip_box, stage_box = strips.last.bounding_box(), page.locator("#revealStage").bounding_box()
+    assert strip_box["x"] + strip_box["width"] <= width and strip_box["y"] + strip_box["height"] <= stage_box["y"] + stage_box["height"] + 1
+    art_before = len(official_requests)
+    click(page.locator("#revealClose"))
+    expect(draw).to_be_focused()
+    assert len(official_requests) == art_before, "Result activity must not request art."
+    expect(badge).to_contain_text("共 10 抽")
+    expect(page.locator(".history-item")).to_have_count(10)
+    if not touch and not reduced:
+        # Escape during a normal scanner goes to the same committed summary,
+        # then closes only on the next deliberate Escape.
+        spend_to_lever(page, draw, click)
+        click(page.locator("#pullConfirm"))
+        page.clock.run_for(3111)
+        expect(overlay).to_have_attribute("data-scene", "scan")
+        page.keyboard.press("Escape")
+        expect(overlay).to_have_attribute("data-scene", "cards")
+        expect(page.locator(".reveal-strip.lit")).to_have_count(10)
+        page.clock.run_for(2500)
+        expect(overlay).to_have_attribute("data-scene", "cards")
+        page.keyboard.press("Escape")
+        expect(overlay).to_be_hidden()
+        expect(draw).to_be_focused()
+        expect(badge).to_contain_text("共 20 抽")
+        assert len(official_requests) == art_before
+    assert not bad_requests, bad_requests
+    assert not errors, errors
+    page.close()
+    print(f"scenes {width}x{height} ({'touch' if touch else 'pointer'}; reduced motion={reduced}): OK")
+
+
+def blocked_art(browser, url):
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.set_default_timeout(5000)
+    stray, official = [], []
+    setup_routes(page, url, stray, official, reject_art=True)
+    page.goto(url)
+    page.locator('[data-pool="renewal"]').click()
+    expect(page.locator("#artFallback")).to_have_text("官方圖片暫時無法載入")
+    expect(page.locator("#campaignImage")).to_be_hidden()
+    expect(page.locator("#artCredit")).to_be_hidden()
+    page.locator("#openRules").click()
+    page.locator("#officialArtToggle").uncheck()
+    page.keyboard.press("Escape")
+    expect(page.locator("#artFallback")).to_have_text("官方圖片已關閉")
+    page.locator("#skipLeverToggle").check()
+    page.locator('[data-draw="1"]').click()
+    expect(page.locator("#costBadge")).to_contain_text("共 1 抽")
+    assert official and not stray, stray
+    page.close()
+    print("official CDN unavailable and artwork disabled: OK")
+
+
+def result_art(browser, url, *, width, height, seed, denied=None):
+    page = browser.new_page(
+        viewport={"width": width, "height": height}, has_touch=width < 500,
+        is_mobile=width < 500, reduced_motion="reduce")
+    page.set_default_timeout(8000)
+    stray, requests, errors = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    setup_routes(page, url, stray, requests, reject_art=lambda url: denied and url.endswith(denied), use_roster=True)
+    page.goto(url, wait_until="networkidle")
+    page.locator('[data-pool="standard"]').click()
+    page.wait_for_load_state("networkidle")
+    page.locator("#openRules").click()
+    expect(page.locator("#resultArtToggle")).not_to_be_checked()
+    expect(page.locator("#resultArtStatus")).to_contain_text("預設關閉")
+    prefetch_start = len(requests)
+    page.locator("#resultArtToggle").check()
+    expected_images = 18 if denied else 19
+    expect(page.locator("#resultArtStatus")).to_contain_text(f"{expected_images} / 19 張")
+    page.wait_for_load_state("networkidle")
+    prefetch = requests[prefetch_start:]
+    assert len(prefetch) == 19 and len(set(prefetch)) == 19, prefetch
+    page.keyboard.press("Escape")
+    page.clock.install()
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+    page.evaluate("seed => { Math.random = () => seed; }", seed)
+    before = len(requests)
+    spend_to_lever(page, page.locator('[data-draw="10"]'))
+    page.locator("#pullConfirm").click()
+    page.clock.run_for(361)
+    expect(page.locator(".reveal-strip.lit")).to_have_count(10)
+    matched_name = "埃特拉" if seed == .5 else "安塔爾"
+    expected_file = "estella.38c423af.png" if seed == .5 else "antal.763c87e4.png"
+    first = page.locator(".reveal-strip.lit").first
+    expect(first.locator(".reveal-strip-name")).to_have_text(matched_name)
+    if denied:
+        expect(first.locator("canvas")).to_have_count(0)
+        expect(first.locator(".reveal-mark")).to_be_visible()
+    else:
+        canvas = first.locator("canvas")
+        expect(canvas).to_be_visible()
+        rgb = canvas.evaluate("(el) => [...el.getContext('2d').getImageData(10,10,1,1).data]")
+        exact_source = next(item for item in prefetch if item.endswith(expected_file))
+        assert rgb == [*fixture_rgb(exact_source), 255], rgb
+    expect(page.locator(".reveal-strip img")).to_have_count(0)
+    page.locator("#revealClose").click()
+    page.wait_for_load_state("networkidle")
+    assert len(requests) == before, "Changing draw outcome must not change image requests"
+    assert not stray and not errors, (stray, errors)
+    page.locator("#openRules").click()
+    page.locator("#resultArtToggle").uncheck()
+    expect(page.locator("#resultArtStatus")).to_contain_text("預設關閉")
+    page.keyboard.press("Escape")
+    page.reload()
+    page.locator("#openRules").click()
+    expect(page.locator("#resultArtToggle")).not_to_be_checked()
+    page.close()
+    print(f"fixed public roster {width}x{height}: {len(prefetch)} requests; denied={bool(denied)}; no draw requests: OK")
+    return prefetch
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", action="store_true", help="check the generated Pages artifact")
     static = parser.parse_args().dist
     if static:
-        assert (ROOT / "dist/index.html").is_file(), "run node build-pages.mjs first"
+        dist = ROOT / "dist"
+        assert (dist / "index.html").is_file(), "run node build-pages.mjs first"
+        files = {path.relative_to(dist).as_posix() for path in dist.rglob("*") if path.is_file()}
+        assert files == {"index.html", "styles.css", "app.js", "config.json"}, files
     handler = partial(QuietHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -161,6 +472,14 @@ if __name__ == "__main__":
             for size in [(1280, 800), (390, 844)]:
                 url = f"http://127.0.0.1:{server.server_port}/"
                 smoke(browser, url + ("dist/" if static else ""), *size)
+            app = url + ("dist/" if static else "")
+            scenes(browser, app, width=1360, height=824)
+            scenes(browser, app, width=320, height=670, touch=True)
+            scenes(browser, app, width=390, height=844, touch=True, reduced=True)
+            blocked_art(browser, app)
+            desktop = result_art(browser, app, width=1280, height=800, seed=.5)
+            mobile = result_art(browser, app, width=390, height=844, seed=.99, denied="antal.763c87e4.png")
+            assert sorted(desktop) == sorted(mobile), "The fixed selected pool request set must be independent of private draw outcomes"
         finally:
             browser.close()
             server.shutdown()
