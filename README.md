@@ -51,3 +51,18 @@ python3 tests/browser_smoke.py
 ```
 
 如已有 Chromium，可用 `CHROMIUM_PATH` 指向執行檔。新增卡池時，請在 [config.json](config.json) 的 `pools` 使用不重複的 `key`，設定 `featured6`、`extraUnits` 與顯示文字，並同步更新 `unitImages`、`unitImageFocus` 和卡池測試。請勿挪用既有卡池的識別碼，以免進度混用。
+
+## 只發佈瀏覽器需要的檔案
+
+在專案根目錄用 Node.js 22 以上建置，再以靜態伺服器預覽：
+
+```sh
+node build-pages.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+打開 [本機預覽](http://127.0.0.1:8000/)。`dist/` 只包含 HTML、CSS、JavaScript、卡池設定和兩張本機背景圖，不含測試或使用者存檔。既有目錄不會被覆蓋；可用 `node build-pages.mjs preview` 另建 `preview/`。如已安裝上節的 Playwright，可執行 `python3 tests/browser_smoke.py --dist` 在子路徑驗證建置結果。
+
+[Pages 工作流程](.github/workflows/pages.yml) 只接受手動從 `main` 執行。在 **Settings → Pages** 選擇 **GitHub Actions** 為來源後，到 **Actions → Verify and publish Pages → Run workflow**；單元測試、建置與瀏覽器測試成功後才會上傳並發佈 `dist/`。若目前仍使用分支部署，推送該分支仍可能更新既有網站；加入此檔案不會自動切換來源。請保留原本的網站來源網域和存檔鍵，避免遺失本機紀錄的存取權。
+
+本專案未提供整體授權檔。卡池立繪及遊戲素材的權利不因本機建置而改變。

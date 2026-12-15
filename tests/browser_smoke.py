@@ -1,4 +1,5 @@
 """Optional end-to-end check: Python + Playwright + Chromium; no remote artwork."""
+import argparse
 import csv
 import io
 import json
@@ -110,13 +111,19 @@ def smoke(browser, url, width, height):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", action="store_true", help="check the generated Pages artifact")
+    static = parser.parse_args().dist
+    if static:
+        assert (ROOT / "dist/index.html").is_file(), "run node build-pages.mjs first"
     handler = partial(QuietHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         try:
             for size in [(1280, 800), (390, 844)]:
-                smoke(browser, f"http://127.0.0.1:{server.server_port}/", *size)
+                url = f"http://127.0.0.1:{server.server_port}/"
+                smoke(browser, url + ("dist/" if static else ""), *size)
         finally:
             browser.close()
             server.shutdown()
