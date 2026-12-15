@@ -86,3 +86,48 @@ test('every featured 6-star has a portrait and a face focus point', () => {
         assert.ok(config.unitImageFocus[pool.featured6], `${pool.featured6} missing unitImageFocus`);
     }
 });
+
+const { nextSixRate, historyCSV, restorePity } = require('../app.js');
+
+test('moving between featured pools carries soft pity, not a stale per-pool miss count', (t) => {
+    t.mock.method(Math, 'random', () => 0.045);
+    const fresh = freshPityState(renewal);
+    assert.equal(nextSixRate(fresh, renewal, 'renewal', 65), 5.8);
+    const first = simulateBatch(1, renewal, fresh, 'renewal', 65);
+    assert.equal(first.records[0].star, 6);
+    assert.equal(first.shared, 0);
+    const stale = { ...fresh, drawsWithoutSix: 70 };
+    const second = simulateBatch(1, pools.winterhunt, stale, 'winterhunt', first.shared);
+    assert.notEqual(second.records[0].star, 6);
+    assert.equal(second.shared, 1);
+    assert.equal(second.pity.drawsWithoutSix, 1);
+    assert.equal(stale.drawsWithoutSix, 70);
+});
+
+test('standard pity is independent; both guarantees display a true 100% next rate', () => {
+    const fresh = freshPityState(renewal);
+    assert.equal(nextSixRate(fresh, renewal, 'renewal', 79), 100);
+    assert.equal(nextSixRate({ ...fresh, drawsWithoutFeatured6: 119 }, renewal, 'renewal', 0), 100);
+    assert.equal(nextSixRate(freshPityState(standard), standard, 'standard', 79), 0.8);
+    const batch = simulateBatch(1, standard, { ...freshPityState(standard), drawsWithoutSix: 79 }, 'standard', 68);
+    assert.equal(batch.shared, 68);
+    assert.equal(batch.records[0].star, 6);
+});
+
+test('restored counters reject malformed values without rearming a claimed guarantee', () => {
+    const restored = restorePity({ drawsWithoutFive: -1, drawsWithoutSix: '71',
+        drawsSinceTokenCounterStart: 240, featured6CounterActive: false, tokensObtained: 2 }, renewal);
+    assert.deepEqual(restored, { ...freshPityState(renewal), featured6CounterActive: false, tokensObtained: 2 });
+});
+
+test('history export retains banner, token and old unknown rows with spreadsheet-safe quoting', () => {
+    const csv = historyCSV([
+        { drawNumber: 240, poolTitle: '活動,"A"', result: 'B', star: 4, tokenObtained: true, tokenUnit: 'A', tokenIndex: 1 },
+        { result: '=1+2', star: 5 }
+    ]);
+    assert.equal(csv.charCodeAt(0), 0xFEFF);
+    const rows = csv.split('\r\n');
+    assert.equal(rows.length, 3);
+    assert.equal(rows[1], '"240","活動,""A""","4","B","A","1"');
+    assert.equal(rows[2], '"","舊紀錄","5","\'=1+2","",""');
+});

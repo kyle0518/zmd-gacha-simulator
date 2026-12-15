@@ -40,6 +40,9 @@ let totalDraws = 0;
 let sixStarCounts = {};
 let historyRecords = [];
 let pending = null;
+let switchTimer = null;
+let drawTrigger = null;
+let canPersist = false;
 
 const $ = (id) => document.getElementById(id);
 const els = {};
@@ -89,13 +92,32 @@ function getImageFocus(unitName, poolKey) {
 
 /* ===== Persistence ===== */
 function saveState() {
+    if (!canPersist) return;
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
             currentPool, poolPityState, sharedSixPityNonStandard,
             totalCost, totalDraws, sixStarCounts, historyRecords,
             skipLever: Boolean(els.skipLeverToggle && els.skipLeverToggle.checked)
         }));
-    } catch { /* storage unavailable (private mode etc.) */ }
+    } catch {
+        $('storageWarning').hidden = false;
+    }
+}
+
+function counter(value, limit = Number.MAX_SAFE_INTEGER) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= limit ? value : 0;
+}
+
+function restorePity(saved, pool) {
+    const p = freshPityState(pool);
+    if (!saved || typeof saved !== 'object') return p;
+    p.drawsWithoutFive = counter(saved.drawsWithoutFive, PITY_FIVE - 1);
+    p.drawsWithoutSix = counter(saved.drawsWithoutSix, HARD_PITY_SIX - 1);
+    p.drawsWithoutFeatured6 = counter(saved.drawsWithoutFeatured6, FEATURED_GUARANTEE - 1);
+    p.featured6CounterActive = Boolean(pool.featured6) && saved.featured6CounterActive !== false;
+    p.drawsSinceTokenCounterStart = counter(saved.drawsSinceTokenCounterStart, TOKEN_CYCLE - 1);
+    p.tokensObtained = counter(saved.tokensObtained);
+    return p;
 }
 
 function loadState() {
@@ -103,21 +125,29 @@ function loadState() {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return;
         const s = JSON.parse(raw);
-        if (s && typeof s === 'object') {
-            if (POOL_CONFIG[s.currentPool]) currentPool = s.currentPool;
-            if (s.poolPityState) {
-                for (const k of Object.keys(poolPityState)) {
-                    if (s.poolPityState[k]) Object.assign(poolPityState[k], s.poolPityState[k]);
-                }
-            }
-            sharedSixPityNonStandard = s.sharedSixPityNonStandard || 0;
-            totalCost = s.totalCost || 0;
-            totalDraws = s.totalDraws || 0;
-            sixStarCounts = s.sixStarCounts || {};
-            historyRecords = Array.isArray(s.historyRecords) ? s.historyRecords.slice(0, HISTORY_LIMIT) : [];
-            if (els.skipLeverToggle) els.skipLeverToggle.checked = Boolean(s.skipLever);
+        if (!s || typeof s !== 'object') return;
+        if (Object.hasOwn(POOL_CONFIG, s.currentPool)) currentPool = s.currentPool;
+        for (const k of Object.keys(poolPityState)) {
+            poolPityState[k] = restorePity(s.poolPityState?.[k], POOL_CONFIG[k]);
         }
-    } catch { /* corrupted storage: start fresh */ }
+        sharedSixPityNonStandard = counter(s.sharedSixPityNonStandard, HARD_PITY_SIX - 1);
+        totalDraws = counter(s.totalDraws, Math.floor(Number.MAX_SAFE_INTEGER / COST_PER_DRAW));
+        totalCost = totalDraws * COST_PER_DRAW;
+        for (const [name, stat] of Object.entries(s.sixStarCounts || {})) {
+            if (stat && typeof stat === 'object' && !Object.hasOwn(Object.prototype, name)) {
+                sixStarCounts[name] = { draws: counter(stat.draws), tokens: counter(stat.tokens) };
+            }
+        }
+        if (Array.isArray(s.historyRecords)) {
+            historyRecords = s.historyRecords.filter(r => r && [4, 5, 6].includes(r.star)
+                && typeof r.result === 'string').slice(0, HISTORY_LIMIT);
+        }
+        els.skipLeverToggle.checked = s.skipLever === true;
+    } catch {
+        // Do not overwrite an unreadable save with an empty default state.
+        canPersist = false;
+        $('storageWarning').hidden = false;
+    }
 }
 
 /* ===== Pity model (single source of truth) ===== */
@@ -143,6 +173,18 @@ function sixRateFor(pity) {
     return Math.min(BASE_SIX_RATE + bonus, 100);
 }
 
+function featuredDue(pity, pool) {
+    return Boolean(pool.featured6) && pity.featured6CounterActive
+        && pity.drawsWithoutFeatured6 >= FEATURED_GUARANTEE - 1;
+}
+
+// Use the same counter for soft pity, hard pity and the number displayed.
+function nextSixRate(pity, pool, poolKey, shared) {
+    const misses = isSharedPool(poolKey) ? shared : pity.drawsWithoutSix;
+    if (misses >= HARD_PITY_SIX - 1 || featuredDue(pity, pool)) return 100;
+    return sixRateFor({ drawsWithoutSix: misses });
+}
+
 function drawUnitByStar(star, pool) {
     const candidates = pool.units[star] || [];
     if (!candidates.length) return '';
@@ -159,32 +201,28 @@ function drawUnitByStar(star, pool) {
  * Used both for the lever preview (glow) and for the committed draw, so the
  * probability logic exists exactly once.
  */
-function simulateBatch(times, pool, sourcePity, poolKey, sharedBase) {
+function simulateBatch(times, pool, sourcePity, poolKey, sharedBase = sourcePity.drawsWithoutSix) {
     const pity = { ...sourcePity };
     let shared = sharedBase;
+    if (isSharedPool(poolKey)) pity.drawsWithoutSix = shared;
     const records = [];
     let maxStar = 4;
 
     for (let i = 0; i < times; i++) {
-        const sixRate = sixRateFor(pity);
+        const sixRate = nextSixRate(pity, pool, poolKey, shared);
         const rand = Math.random() * 100;
         let star = 4;
         if (rand < sixRate) star = 6;
         else if (rand < sixRate + FIVE_RATE) star = 5;
 
-        const forceFeatured = Boolean(pool.featured6) && pity.featured6CounterActive
-            && pity.drawsWithoutFeatured6 >= FEATURED_GUARANTEE - 1;
-        if (forceFeatured) star = 6;
-
-        const hardCounter = isSharedPool(poolKey) ? shared : pity.drawsWithoutSix;
-        if (hardCounter >= HARD_PITY_SIX - 1 && star < 6) star = 6;
-        else if (pity.drawsWithoutFive >= PITY_FIVE - 1 && star < 5) star = 5;
+        const forceFeatured = featuredDue(pity, pool);
+        if (pity.drawsWithoutFive >= PITY_FIVE - 1 && star < 5) star = 5;
 
         const result = forceFeatured ? pool.featured6 : drawUnitByStar(star, pool);
 
-        if (star === 6) { pity.drawsWithoutFive = 0; pity.drawsWithoutSix = 0; if (isSharedPool(poolKey)) shared = 0; }
-        else if (star === 5) { pity.drawsWithoutFive = 0; pity.drawsWithoutSix += 1; if (isSharedPool(poolKey)) shared += 1; }
-        else { pity.drawsWithoutFive += 1; pity.drawsWithoutSix += 1; if (isSharedPool(poolKey)) shared += 1; }
+        pity.drawsWithoutFive = star >= 5 ? 0 : pity.drawsWithoutFive + 1;
+        pity.drawsWithoutSix = star === 6 ? 0 : pity.drawsWithoutSix + 1;
+        if (isSharedPool(poolKey)) shared = pity.drawsWithoutSix;
 
         if (pool.featured6 && pity.featured6CounterActive) {
             if (result === pool.featured6) pity.featured6CounterActive = false;
@@ -301,7 +339,34 @@ function renderSixStarStats() {
     }
 }
 
+function historyCSV(records) {
+    const rows = [['抽次', '卡池', '星級', '幹員', '信物幹員', '信物序號']];
+    for (const r of records) {
+        rows.push([r.drawNumber ?? '', r.poolTitle || '舊紀錄', r.star, r.result,
+            r.tokenObtained ? r.tokenUnit || '' : '', r.tokenObtained ? r.tokenIndex : '']);
+    }
+    const quote = value => {
+        const text = String(value ?? '');
+        const safe = /^\s*[=+@-]/.test(text) ? "'" + text : text;
+        return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    return '\uFEFF' + rows.map(row => row.map(quote).join(',')).join('\r\n');
+}
+
+function downloadHistory() {
+    if (!historyRecords.length) return;
+    const file = new Blob([historyCSV(historyRecords)], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'zmd-history.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function renderHistory() {
+    els.exportHistory.disabled = !historyRecords.length;
+    els.exportHistory.textContent = historyRecords.length
+        ? `匯出最近 ${historyRecords.length} 抽 CSV` : '匯出紀錄 CSV';
     els.historyList.innerHTML = '';
     if (!historyRecords.length) {
         els.historyList.appendChild(textEl('div', 'history-empty', '近期抽取紀錄...'));
@@ -309,6 +374,8 @@ function renderHistory() {
     }
     for (const r of historyRecords) {
         const entry = textEl('div', `history-item rarity-${r.star}`);
+        const label = r.drawNumber ? `#${r.drawNumber} · ${r.poolTitle}` : '舊紀錄';
+        entry.appendChild(textEl('small', 'history-source', label));
         entry.appendChild(document.createTextNode(`★${r.star} ${r.result}`));
         if (r.tokenObtained) {
             const maxed = r.tokenIndex >= TOKEN_POTENTIAL_CAP;
@@ -328,7 +395,7 @@ function updatePityIndicator() {
     if (!pity || !pool) return;
     const hardCounter = isSharedPool(currentPool) ? sharedSixPityNonStandard : pity.drawsWithoutSix;
     const lines = [
-        `當前六星率：${sixRateFor(pity).toFixed(1)}%`,
+        `下一抽六星率：${nextSixRate(pity, pool, currentPool, sharedSixPityNonStandard).toFixed(1)}%`,
         `剩餘 ${PITY_FIVE - pity.drawsWithoutFive} 次內必得五星以上幹員`,
         `剩餘 ${HARD_PITY_SIX - hardCounter} 次內必得六星幹員`
     ];
@@ -368,7 +435,7 @@ function renderPoolTabs() {
 
 function switchPool(poolKey) {
     const pool = POOL_CONFIG[poolKey];
-    if (!pool) return;
+    if (!pool || drawInProgress()) return;
     currentPool = poolKey;
     els.infoTitle.textContent = pool.title;
     els.infoSubtitle.textContent = pool.subtitle;
@@ -392,17 +459,22 @@ function bumpSixStar(name, field) {
 }
 
 function commitBatch(batch, pool, { reveal = true } = {}) {
-    for (const r of batch.records) r.isNew = r.star === 6 && !sixStarCounts[r.result];
-    poolPityState[currentPool] = batch.pity;
+    poolPityState[pool.key] = batch.pity;
     sharedSixPityNonStandard = batch.shared;
     totalCost += batch.records.length * COST_PER_DRAW;
     totalDraws += batch.records.length;
 
     for (const r of batch.records) {
+        r.isNew = r.star === 6 && !(sixStarCounts[r.result]?.draws);
         if (r.star === 6) bumpSixStar(r.result, 'draws');
         if (r.tokenObtained && pool.featured6) bumpSixStar(pool.featured6, 'tokens');
     }
-    historyRecords = [...batch.records.map((r) => ({ ...r })), ...historyRecords].slice(0, HISTORY_LIMIT);
+    // Keep newest first without reversing the reveal order or assigning old rows a guessed pool.
+    const added = batch.records.map((r, i) => ({
+        ...r, drawNumber: totalDraws - batch.records.length + i + 1,
+        poolTitle: pool.title, tokenUnit: r.tokenObtained ? pool.featured6 : null
+    }));
+    historyRecords = [...added.reverse(), ...historyRecords].slice(0, HISTORY_LIMIT);
 
     if (batch.records.length >= 10) updateCharacterStrip(batch.records, currentPool);
     else if (batch.records.length) {
@@ -427,14 +499,20 @@ function announce(records) {
         : `抽取完成，共 ${records.length} 抽`;
 }
 
+function drawInProgress() {
+    return pending !== null || podTimer !== null || revealOpen;
+}
+
 function gacha(times) {
     const pool = POOL_CONFIG[currentPool];
-    if (!pool || pending || revealOpen) return;
+    if (!pool || drawInProgress()) return;
     const batch = simulateBatch(times, pool, poolPityState[currentPool], currentPool, sharedSixPityNonStandard);
 
     if (els.skipLeverToggle.checked) { commitBatch(batch, pool, { reveal: false }); return; }
 
     pending = batch;
+    drawTrigger = document.activeElement;
+    els.main.inert = true;
     els.lever.style.transition = 'none';
     els.lever.style.transform = 'rotate(0deg)';
     clearLeverGlow();
@@ -467,6 +545,7 @@ function playPodTransition(batch, pool) {
     els.podOverlay.classList.add('landed');
     const finish = () => {
         clearTimeout(podTimer);
+        podTimer = null;
         els.podOverlay.hidden = true;
         els.podOverlay.removeEventListener('click', finish);
         showReveal(batch.records, pool);
@@ -476,16 +555,27 @@ function playPodTransition(batch, pool) {
 }
 
 function cancelDraw() {
+    clearTimeout(switchTimer);
+    switchTimer = null;
+    els.pullOverlay.classList.remove('switch-fired');
+    els.main.inert = false;
+    drawTrigger?.focus({ preventScroll: true });
+    drawTrigger = null;
     els.pullOverlay.style.display = 'none';
     clearLeverGlow();
     pending = null;
 }
 
 function resetTracking() {
+    if (drawInProgress()) return;
+    if (totalDraws && !window.confirm('確定重置所有卡池的花費、保底和紀錄？請先匯出需要保留的紀錄。')) return;
     totalCost = 0; totalDraws = 0;
     sixStarCounts = {}; historyRecords = [];
     sharedSixPityNonStandard = 0;
     initPoolState();
+    els.characterImage.onload = els.characterImage.onerror = null;
+    els.characterImage.removeAttribute('src');
+    els.characterStrip.replaceChildren();
     els.characterImage.hidden = true;
     els.characterStrip.hidden = true;
     els.characterCaption.style.display = 'none';
@@ -540,6 +630,7 @@ function showReveal(records, pool) {
     }
 
     els.revealSkip.hidden = false;
+    els.revealSkip.focus({ preventScroll: true });
     const strips = records.map((record) => buildRevealStrip(record));
     strips.forEach((st) => els.revealStage.appendChild(st));
     let litCount = 0;
@@ -627,6 +718,9 @@ function finishReveal() {
 function closeReveal() {
     clearRevealTimers();
     revealOpen = false;
+    els.main.inert = false;
+    drawTrigger?.focus({ preventScroll: true });
+    drawTrigger = null;
     if (els.revealOverlay) els.revealOverlay.hidden = true;
 }
 
@@ -669,9 +763,11 @@ function setSwitchAngle(deg, animate) {
 }
 
 function fireSwitch() {
+    if (!pending || switchTimer !== null) return;
     setSwitchAngle(SWITCH_MAX_ANGLE + 4, true);
     els.pullOverlay.classList.add('switch-fired');
-    setTimeout(() => {
+    switchTimer = setTimeout(() => {
+        switchTimer = null;
         els.pullOverlay.classList.remove('switch-fired');
         executeDraw();
         setSwitchAngle(0, false);
@@ -718,6 +814,9 @@ async function initApp() {
      'characterCaption', 'infoPanel', 'infoTitle', 'infoSubtitle', 'infoText', 'pityIndicator',
      'sixStarStats', 'historyList', 'costBadge', 'lever', 'skipLeverToggle', 'liveRegion', 'revealStage', 'revealPool', 'revealSkip', 'revealClose']
         .forEach((id) => { els[id] = $(id); });
+    els.main = document.querySelector('.main-container');
+    els.exportHistory = $('exportHistory');
+    els.exportHistory.addEventListener('click', downloadHistory);
     els.pullOverlay = $('pull-overlay');
     els.revealOverlay = $('reveal-overlay');
     els.podOverlay = $('pod-overlay');
@@ -729,10 +828,12 @@ async function initApp() {
         if (res.ok) jsonConfig = await res.json();
     } catch { jsonConfig = null; }
 
-    normalizeConfig(jsonConfig || DEFAULT_CONFIG);
+    canPersist = Boolean(jsonConfig && Array.isArray(jsonConfig.pools) && jsonConfig.pools.length);
+    normalizeConfig(canPersist ? jsonConfig : DEFAULT_CONFIG);
     initPoolState();
     currentPool = Object.keys(POOL_CONFIG)[0] || '';
-    loadState();
+    if (canPersist) loadState();
+    else $('storageWarning').hidden = false;
     renderPoolTabs();
     if (currentPool) switchPool(currentPool);
 
@@ -755,5 +856,5 @@ if (typeof document !== 'undefined') initApp();
 
 /* Node test hook (no-op in browser) */
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
+    module.exports = { nextSixRate, historyCSV, restorePity, computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
 }

@@ -14,7 +14,7 @@
     <header class="topbar">
         <div class="brand">ZMD<span>尋訪模擬</span></div>
         <div class="cost-badge" id="costBadge" role="status">目前花費：0</div>
-        <button class="reset-btn" id="resetBtn" type="button">重置花費與紀錄</button>
+        <button class="reset-btn" id="resetBtn" type="button">重置全部紀錄</button>
     </header>
 
     <nav class="sidebar" id="sidebar" aria-label="卡池選擇"></nav>
@@ -36,6 +36,8 @@
     </aside>
 
     <section class="history-box" id="history" aria-label="抽取紀錄">
+        <p id="storageWarning" role="alert" hidden>設定或儲存空間無法使用，這次模擬不會存檔。</p>
+        <button id="exportHistory" type="button" disabled>匯出紀錄 CSV</button>
         <div class="sixstar-stats" id="sixStarStats"></div>
         <div class="history-list" id="historyList">
             <div class="history-empty">近期抽取紀錄...</div>
