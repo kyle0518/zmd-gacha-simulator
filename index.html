@@ -12,114 +12,66 @@
 
 <div class="main-container">
     <header class="topbar">
-        <div class="brand"><i aria-hidden="true"></i>尋訪模擬 <span>ZMD / 非官方</span></div>
-        <div class="cost-badge" id="costBadge" role="status">嵌晶玉 0　共 0 抽</div>
-        <button id="openHistory" type="button" aria-haspopup="dialog">紀錄 <b id="historyCount">0</b></button>
-        <button id="openRules" type="button" aria-haspopup="dialog">尋訪詳情</button>
+        <div class="brand"><b aria-hidden="true">//</b> 尋訪 <span>HEADHUNTING</span></div>
+        <div class="top-right">
+            <span class="unofficial">非官方模擬</span>
+            <div class="cost-badge" id="costBadge" role="status">嵌晶玉 0　共 0 抽</div>
+            <button id="openHistory" type="button" aria-haspopup="dialog"><span aria-hidden="true">▤</span> 紀錄 <b id="historyCount">0</b></button>
+        </div>
     </header>
-    <p id="storageWarning" role="alert" hidden>設定或儲存空間無法使用，這次模擬不會存檔。</p>
     <nav class="sidebar" id="sidebar" aria-label="卡池選擇，可用方向鍵切換"></nav>
     <main class="content-area">
-        <div class="character-visual" id="characterVisual">
-            <!-- An original vector cargo beacon. No externally hosted art is needed. -->
-            <svg class="beacon" aria-hidden="true" viewBox="0 0 600 610" fill="none">
-                <defs>
-                    <linearGradient id="ceramic" x1="0" x2="1" y1="0" y2="0.65">
-                        <stop stop-color="#fff"/><stop offset=".65" stop-color="#eae9e0"/><stop offset="1" stop-color="#a2aca8"/>
-                    </linearGradient>
-                    <linearGradient id="metal" x1=".2" y1="0" x2=".7" y2=".8">
-                        <stop stop-color="#666b6d"/><stop offset=".46" stop-color="#20262a"/><stop offset="1" stop-color="#101519"/>
-                    </linearGradient>
-                    <linearGradient id="paint" x1="0" y1="0" x2=".95" y2="1">
-                        <stop stop-color="#fff6be"/><stop offset=".48" stop-color="var(--pool-accent)"/><stop offset="1" stop-color="#c76c18"/>
-                    </linearGradient>
-                    <pattern id="hazard" width="19" height="18" patternUnits="userSpaceOnUse" patternTransform="skewX(-25)">
-                        <rect width="10" height="18" fill="#151a20"/>
-                    </pattern>
-                    <g id="rail">
-                        <path d="M-29 0h48l11 15v308l-12 21h-39l-11-23V16Z" fill="url(#metal)" stroke="#15191c" stroke-width="4"/>
-                        <path d="M-29 20h24v303h-24z" fill="#656e70"/>
-                        <path d="M-18 27h8v273h-8z" fill="#252c31"/>
-                        <path d="M4 20h17v100H4zM4 214h17v89H4z" fill="#0e1316"/>
-                        <path d="M-30 49h28v33h-28zM-30 242h28v33h-28z" fill="url(#ceramic)"/>
-                        <path d="M-33 133h61v64h-61z" fill="#11171b"/>
-                        <path d="M-33 133h31v64h-31z" fill="url(#paint)"/>
-                        <path d="M6 142h13v4H6zm0 10h13v4H6zm0 10h13v4H6zm0 10h13v4H6zm0 10h13v4H6z" fill="#666b6b"/>
-                    </g>
-                </defs>
-                <g stroke="#303835" stroke-width="1" opacity=".4">
-                    <circle cx="298" cy="300" r="252" stroke-dasharray="3 9"/>
-                    <circle cx="298" cy="300" r="221"/>
-                    <path d="M298 15v72m0 426v72M15 300h67m437 0h66M72 97h42M93 76v42M500 505h42m-21-21v42"/>
-                </g>
-                <g class="tracker" stroke="#fff" stroke-width="8" stroke-dasharray="42 12 7 13 74 20 15 154">
-                    <circle cx="298" cy="300" r="230"/>
-                </g>
-                <path fill="var(--pool-accent)" d="M49 421 304 30h119L145 455H25zM476 191l96-123h17L461 230zm-79 363 133-196h49L437 574z"/>
-                <g transform="rotate(21 300 310)">
-                    <path d="M140 395V182l46-40 14-70h204l18 70 44 40v210l-38 57-8 66-91 46h-76l-74-46-1-62z" fill="#12181b"/>
-                    <path d="M209 70l25-31h128l36 31-23 19H229Z" fill="url(#ceramic)" stroke="#191f23" stroke-width="4"/>
-                    <path d="M238 43h120l-22 19h-84z" fill="#262c2e"/>
-                    <path d="M251 45h95l-8 8h-81z" fill="#b8fff8"/>
-                    <path d="M196 84h144l34 16-11 36H182z" fill="url(#paint)"/>
-                    <path d="M340 84h55l18 52h-50z" fill="#916222"/>
-                    <path d="M176 136h190l-28 63H191l-26-25Z" fill="url(#metal)"/>
-                    <path d="M198 143h141l-10 15H202z" fill="#0e1417"/>
-                    <path d="M205 145h118v7H207z" fill="#b0f8f2"/>
-                    <path d="M172 194h177v224l-8 38H180l-17-45V232z" fill="url(#ceramic)"/>
-                    <path d="M349 194l30-53h47l17 30v241l-28 32-66 12z" fill="#707876"/>
-                    <path d="M364 197h46v202l-41 27z" fill="url(#metal)"/>
-                    <path d="M380 212h14v106h-14z" fill="var(--pool-accent)"/>
-                    <path d="M380 325h14v44h-14z" fill="#52595a"/>
-                    <path d="M178 202h149v21H178z" fill="url(#hazard)"/>
-                    <path d="M180 233h130l19 18v129l-12 19H180z" stroke="#9c9f9b" stroke-width="2"/>
-                    <path d="M205 262h111v106H205z" fill="url(#paint)"/>
-                    <path d="M218 340l37-65 12 21-26 44zm34 0 20-34 19 34z" fill="#192025"/>
-                    <path d="M210 349h101v6H210z" fill="#f8f7ed"/>
-                    <path d="M180 412h146v16H180z" fill="#282f30"/>
-                    <path d="M211 417h42v5h-42zm49 0h8v5h-8zm16 0h8v5h-8z" fill="var(--pool-accent)"/>
-                    <path d="M174 449h168l19 19v60H219l-38-20Z" fill="url(#metal)"/>
-                    <path d="M352 460l60-18v66l-51 20v-60z" fill="#0d1215"/>
-                    <path d="M184 459h147l13 15H192z" fill="url(#paint)"/>
-                    <path d="M234 530h105l-11 20h-70z" fill="#a6b0b0"/>
-                    <use href="#rail" transform="translate(162 136)"/>
-                    <use href="#rail" transform="translate(439 132) scale(.88 1)"/>
-                    <text x="208" y="495" fill="#fff" font-size="13" letter-spacing="2" font-family="monospace">ZMD · 06</text>
-                    <path d="M223 389h77m-75-139h44" stroke="#696f6c" stroke-width="3" stroke-dasharray="3 3 1 2"/>
-                </g>
-            </svg>
-            <img id="characterImage" class="character-image" alt="抽到的幹員立繪" hidden>
-            <div class="character-strip" id="characterStrip" hidden></div>
-            <div class="designation">
-                <span id="campaignTag"></span>
-                <strong id="characterPlaceholder"></strong>
-                <span id="characterCaption"></span>
+        <div class="character-visual" id="characterVisual" data-kind="chartered">
+            <div class="campaign-art" aria-hidden="true"></div>
+            <div class="poster-stamp" aria-hidden="true"><span>FIELD DISPATCH</span><b>//</b> <span>RECRUITMENT SERIES</span></div>
+            <div class="recent-draw">
+                <span class="recent-label">本次尋訪結果</span>
+                <img id="characterImage" class="character-image" alt="抽到的幹員立繪" hidden>
+                <div class="character-strip" id="characterStrip" hidden></div>
+                <div class="designation">
+                    <span id="characterPlaceholder" hidden></span>
+                    <span id="characterCaption"></span>
+                </div>
             </div>
         </div>
-
         <section class="info-panel" id="infoPanel" aria-label="卡池資訊">
             <div class="category-row"><b id="category"></b><span id="scheduleStatus"></span></div>
-            <h1 class="info-title" id="infoTitle"></h1>
+            <h1 class="info-title" id="infoTitle">讀取卡池</h1>
             <div class="info-subtitle" id="infoSubtitle"></div>
             <div class="schedule" id="infoText"></div>
             <p id="sourceState" role="status" hidden></p>
             <div class="pity-indicator" id="pityIndicator"></div>
             <progress id="progress" aria-label="累積未抽中六星次數" max="80" value="0"></progress>
-            <strong id="guarantee"></strong>
-            <div class="draw-btn-row">
-                <button class="draw-btn" type="button" data-draw="1">
-                    <span>尋訪一次</span><small>嵌晶玉 ×500</small>
-                </button>
-                <button class="draw-btn ten-draw" type="button" data-draw="10">
-                    <span>尋訪十次</span><small>嵌晶玉 ×5,000</small>
-                </button>
-            </div>
-            <label class="skip-toggle"><input type="checkbox" id="skipLeverToggle"> 跳過動畫</label>
         </section>
+        <div class="operator-area">
+            <div class="operator-ident">
+                <span id="campaignTag"></span>
+                <strong id="guarantee"></strong>
+            </div>
+            <div class="operator-ribbon"><b id="featuredName"></b><span aria-hidden="true">RECRUITMENT // FILE</span></div>
+        </div>
+        <div class="bottom-controls">
+            <div class="utility-row">
+                <button id="openRules" type="button" aria-haspopup="dialog">尋訪詳情 <span aria-hidden="true">↗</span></button>
+                <span>原創示意立繪</span>
+            </div>
+            <div class="recruitment">
+                <label class="skip-toggle"><input type="checkbox" id="skipLeverToggle"> 跳過動畫</label>
+                <div class="draw-btn-row">
+                    <button class="draw-btn" type="button" data-draw="1" disabled>
+                        <small>嵌晶玉 ×500</small><span><b>01</b> 尋訪一次</span>
+                    </button>
+                    <button class="draw-btn ten-draw" type="button" data-draw="10" disabled>
+                        <small>嵌晶玉 ×5,000</small><span><b>10</b> 尋訪十次</span>
+                    </button>
+                </div>
+            </div>
+        </div>
     </main>
     <footer>
         <div>非官方模擬 · 不連接遊戲帳號或交易</div>
         <div><span id="checkedAt"></span> <a id="sourceLink" target="_blank" rel="noopener noreferrer" hidden>官方公告 ↗</a></div>
+        <p id="storageWarning" role="alert" hidden>設定或儲存空間無法使用，這次模擬不會存檔。</p>
     </footer>
     <p class="sr-only" id="liveRegion" aria-live="polite"></p>
     <dialog id="rulesDialog" aria-labelledby="rosterHeading">
@@ -151,18 +103,17 @@
 </div>
 
 <div id="pull-overlay" role="dialog" aria-modal="true" aria-label="尋訪閘刀">
+    <div class="overlay-header">
+        <div><b aria-hidden="true">//</b> 尋訪程序 <span>HEADHUNTING</span></div>
+        <button id="pullCancel" type="button">取消 <span aria-hidden="true">×</span></button>
+    </div>
     <div class="switch-scene">
-        <div class="switch-head">
-            <span>CAUTION</span><span class="switch-head-sub">ONE TIME ONLY</span>
-            <span class="switch-lamps" aria-hidden="true"><i></i><i></i><i></i></span>
-        </div>
         <div class="switch-panel">
             <div class="switch-plate" aria-hidden="true"></div>
             <div class="switch-vents" aria-hidden="true"></div>
             <div class="switch-labels" aria-hidden="true">
-                <span class="switch-label-main">HEADHUNTING SYSTEM</span>
-                <span>HH-SW01 // TALOS-II LINK</span>
-                <span>CAUTION: HIGH VOLTAGE</span>
+                <strong>LINK STATUS</strong><span>RECRUITMENT / 01</span>
+                <i></i><span>AWAITING INPUT</span>
             </div>
             <div class="switch-arc" aria-hidden="true"></div>
             <div id="lever" class="switch-arm" role="button" tabindex="0"
@@ -171,29 +122,35 @@
                 <div class="arm-grip"></div>
             </div>
             <div class="switch-pivot" aria-hidden="true"></div>
-            <div class="switch-scale" aria-hidden="true"><span>OFF</span><span>ON</span></div>
+            <div class="switch-scale" aria-hidden="true"><span>STANDBY</span><span>DEPLOY</span></div>
         </div>
-        <div class="pull-hint">向下拉動閘刀以開啟尋訪（或按 Enter）</div>
+    </div>
+    <div class="pull-actions">
+        <p>向下拉動閘刀，或按 Enter</p>
+        <button id="pullConfirm" type="button">確認尋訪 <span aria-hidden="true">↘</span></button>
     </div>
 </div>
 
-<div id="pod-overlay" tabindex="-1" hidden role="dialog" aria-label="軌道投放">
+<div id="pod-overlay" tabindex="-1" hidden role="dialog" aria-modal="true" aria-label="軌道投放">
     <div class="pod-planet" aria-hidden="true"></div>
+    <div class="pod-trails" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <div class="pod-capsule" aria-hidden="true"><span class="pod-window"></span></div>
-    <div class="pod-smoke" aria-hidden="true"><i></i><i></i><i></i></div>
-    <div class="pod-caption">軌道投放中 — TALOS-II ORBITAL DROP</div>
-    <div class="pod-skip">點擊或按 Enter 跳過</div>
+    <div class="overlay-header">
+        <div><b aria-hidden="true">//</b> 軌道投放 <span>ORBITAL DROP</span></div>
+        <button id="podSkip" type="button">跳過 <span aria-hidden="true">»</span></button>
+    </div>
 </div>
 
 <div id="reveal-overlay" hidden role="dialog" aria-modal="true" aria-label="尋訪結果">
     <div class="reveal-head">
-        <span class="reveal-title">尋訪結果</span>
+        <span class="reveal-title"><b aria-hidden="true">//</b> 尋訪結果</span>
         <span class="reveal-pool" id="revealPool"></span>
     </div>
     <div class="reveal-stage" id="revealStage"></div>
     <div class="reveal-actions">
-        <button class="reveal-btn ghost" id="revealSkip" type="button">全部揭示</button>
-        <button class="reveal-btn primary" id="revealClose" type="button" hidden>確認</button>
+        <span id="resultHints">原創示意 · 依抽取順序</span>
+        <button class="reveal-btn ghost" id="revealSkip" type="button">全部揭示 <span aria-hidden="true">»</span></button>
+        <button class="reveal-btn primary" id="revealClose" type="button" hidden>確認 <span aria-hidden="true">↗</span></button>
     </div>
 </div>
 

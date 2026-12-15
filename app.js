@@ -355,6 +355,9 @@ function updateCharacterVisual(unitName, star, poolKey) {
     els.characterVisual.dataset.result = 'one';
     els.characterStrip.hidden = true;
     els.characterStrip.innerHTML = '';
+    els.characterImage.onload = els.characterImage.onerror = null;
+    els.characterImage.hidden = true;
+    els.characterImage.removeAttribute('src');
     els.characterImage.style.objectPosition = getImageFocus(unitName, poolKey);
     setVisualGlow(star);
     setImageWithFallback(els.characterImage, getImageCandidates(unitName, poolKey),
@@ -511,11 +514,14 @@ function renderPoolTabs() {
     const ordered = [...all.filter(p => p.event && p.event.source === bulletin?.source),
         ...all.filter(p => p.kind === 'standard'),
         ...all.filter(p => p.kind !== 'standard' && (!p.event || p.event.source !== bulletin?.source))];
-    for (const pool of ordered) {
+    for (const [slot, pool] of ordered.entries()) {
         const tab = textEl('button', 'pool-tab');
         tab.tabIndex = pool.key === currentPool ? 0 : -1;
         tab.type = 'button';
         tab.dataset.pool = pool.key;
+        tab.dataset.kind = pool.kind;
+        tab.dataset.portrait = String(slot % 4);
+        tab.title = pool.title;
         tab.setAttribute('aria-pressed', String(pool.key === currentPool));
         tab.append(textEl('span', 'pool-tab-sub', bannerStatus(pool, bulletin) + ' / ' + TYPES[pool.kind]),
                    textEl('strong', 'pool-tab-label', pool.featured6 || '基礎尋訪'),
@@ -533,6 +539,8 @@ function showCampaign(pool) {
     els.characterCaption.style.display = 'none';
     els.characterPlaceholder.textContent = pool.featured6 || '常駐';
     els.characterVisual.dataset.result = 'campaign';
+    els.characterVisual.dataset.kind = pool.kind;
+    $('featuredName').textContent = pool.featured6 || '基礎尋訪';
     $('campaignTag').textContent = pool.featured6 ? '★★★★★★  /  PICK UP' : 'STANDARD  /  06';
     setVisualGlow(0);
 }
@@ -670,7 +678,7 @@ function playPodTransition(batch, pool) {
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || !els.podOverlay) { showReveal(batch.records, pool); return; }
     els.podOverlay.hidden = false;
-    els.podOverlay.focus({ preventScroll: true });
+    $('podSkip').focus({ preventScroll: true });
     els.podOverlay.dataset.star = String(batch.maxStar);
     els.podOverlay.classList.remove('landed');
     void els.podOverlay.offsetWidth;
@@ -729,10 +737,17 @@ function rarityLabel(star) { return '★'.repeat(star); }
 
 function buildRevealImage(record, poolKey, className) {
     const wrap = textEl('div', className);
+    // Decorative, locally drawn scout silhouettes, never a claim of operator likeness.
+    let variant = 0;
+    for (const ch of record.result) variant = (Math.imul(31, variant) + ch.codePointAt(0)) >>> 0;
+    wrap.dataset.figure = String(variant % 4);
+    wrap.setAttribute('aria-hidden', 'true');
     const img = textEl('img', className + '-img');
-    img.alt = record.result;
+    img.alt = '';
+    img.hidden = true;
     img.style.objectPosition = getImageFocus(record.result, poolKey);
-    const fallback = textEl('div', className + '-fallback', record.result);
+    const fallback = textEl('div', className + '-fallback');
+    fallback.appendChild(textEl('span', 'dispatch-portrait'));
     setImageWithFallback(img, getImageCandidates(record.result, poolKey),
         () => { img.hidden = false; fallback.style.display = 'none'; },
         () => { img.hidden = true; fallback.style.display = 'flex'; });
@@ -756,7 +771,8 @@ function showReveal(records, pool) {
         els.revealSkip.hidden = true;
         const single = buildSingleReveal(records[0]);
         els.revealStage.appendChild(single);
-        revealTimers.push(setTimeout(() => single.classList.add('lit'), reduced ? 0 : 650));
+        if (reduced) single.classList.add('lit');
+        else revealTimers.push(setTimeout(() => single.classList.add('lit'), 580));
         els.revealClose.hidden = false;
         els.revealClose.focus({ preventScroll: true });
         return;
@@ -764,46 +780,44 @@ function showReveal(records, pool) {
 
     els.revealSkip.hidden = false;
     els.revealSkip.focus({ preventScroll: true });
-    const strips = records.map((record) => buildRevealStrip(record));
-    strips.forEach((st) => els.revealStage.appendChild(st));
+    const strips = records.map((record, i) => buildRevealStrip(record, i));
+    strips.forEach((strip) => els.revealStage.appendChild(strip));
     let litCount = 0;
     const lightStrip = (i) => {
-        if (!strips[i] || strips[i].classList.contains('lit')) return;
-        strips[i].classList.add('lit');
-        if (records[i].star >= 5) flashRarity(records[i].star);
+        if (strips[i].classList.contains('lit')) return;
+        exposeStrip(strips[i]);
         litCount += 1;
-        if (litCount >= strips.length) presentSixStars(records, strips);
+        if (litCount === strips.length) presentSixStars(records, strips);
     };
     strips.forEach((strip, i) => strip.addEventListener('click', () => lightStrip(i)));
     if (reduced) { finishReveal(); return; }
-    strips.forEach((_, i) => revealTimers.push(setTimeout(() => lightStrip(i), 600 + i * 430)));
+    strips.forEach((_, i) => revealTimers.push(setTimeout(() => lightStrip(i), 420 + i * 205)));
 }
 
-/* After all strips are lit, each 6-star gets a full-screen presentation,
-   then the view returns to the lit strip summary. */
+let returnToStrips = null;
+
+function exposeStrip(strip) {
+    strip.classList.add('lit');
+    strip.querySelector('.reveal-strip-meta').removeAttribute('aria-hidden');
+    strip.setAttribute('aria-label', strip.dataset.resultLabel);
+}
+
 function presentSixStars(records, strips) {
     const sixes = records.filter((r) => r.star === 6);
     if (!sixes.length) { finishReveal(); return; }
-    els.revealSkip.hidden = true;
-    els.revealClose.hidden = false;
-    els.revealClose.focus({ preventScroll: true });
-    let idx = 0;
-    const next = () => {
-        if (idx >= sixes.length) {
-            els.revealStage.innerHTML = '';
-            strips.forEach((st) => els.revealStage.appendChild(st));
-            finishReveal();
-            return;
-        }
-        const splash = buildSingleReveal(sixes[idx]);
-        idx += 1;
-        els.revealStage.innerHTML = '';
-        els.revealStage.appendChild(splash);
-        revealTimers.push(setTimeout(() => splash.classList.add('lit'), 60));
-        revealTimers.push(setTimeout(next, 2100));
-        splash.addEventListener('click', () => { clearRevealTimers(); next(); });
+    let nextIndex = 0;
+    returnToStrips = () => {
+        els.revealStage.replaceChildren(...strips);
+        returnToStrips = null;
     };
-    revealTimers.push(setTimeout(next, 650));
+    const next = () => {
+        if (nextIndex >= sixes.length) { finishReveal(); return; }
+        const splash = buildSingleReveal(sixes[nextIndex++]);
+        els.revealStage.replaceChildren(splash);
+        revealTimers.push(setTimeout(() => splash.classList.add('lit'), 460));
+        revealTimers.push(setTimeout(next, 1450));
+    };
+    revealTimers.push(setTimeout(next, 370));
 }
 
 function buildSingleReveal(record) {
@@ -820,11 +834,14 @@ function buildSingleReveal(record) {
     return root;
 }
 
-function buildRevealStrip(record) {
+function buildRevealStrip(record, index) {
     const strip = textEl('div', `reveal-strip rarity-${record.star}`);
     strip.setAttribute('role', 'button');
     strip.tabIndex = 0;
-    strip.setAttribute('aria-label', `揭示 ${record.star} 星 ${record.result}`);
+    strip.setAttribute('aria-label', `揭示第 ${index + 1} 個結果`);
+    strip.dataset.resultLabel = `第 ${index + 1} 個結果：${record.star} 星 ${record.result}` +
+        (record.isNew ? '，首次獲得' : '') +
+        (record.tokenObtained ? `，信物 M+${record.tokenIndex}` : '');
     strip.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
@@ -833,6 +850,7 @@ function buildRevealStrip(record) {
     });
     const art = buildRevealImage(record, currentPool, 'reveal-strip-art');
     const meta = textEl('div', 'reveal-strip-meta');
+    meta.setAttribute('aria-hidden', 'true');
     meta.append(
         textEl('span', 'reveal-strip-stars', rarityLabel(record.star)),
         textEl('span', 'reveal-strip-name', record.result)
@@ -843,15 +861,10 @@ function buildRevealStrip(record) {
     return strip;
 }
 
-function flashRarity(star) {
-    els.revealOverlay.classList.remove('flash-5', 'flash-6');
-    void els.revealOverlay.offsetWidth;
-    els.revealOverlay.classList.add(`flash-${star}`);
-}
-
 function finishReveal() {
     clearRevealTimers();
-    els.revealStage.querySelectorAll('.reveal-strip').forEach((c) => c.classList.add('lit'));
+    returnToStrips?.();
+    els.revealStage.querySelectorAll('.reveal-strip').forEach(exposeStrip);
     els.revealSkip.hidden = true;
     els.revealClose.hidden = false;
     els.revealClose.focus({ preventScroll: true });
@@ -860,6 +873,7 @@ function finishReveal() {
 function closeReveal() {
     clearRevealTimers();
     revealOpen = false;
+    returnToStrips = null;
     els.main.inert = false;
     drawTrigger?.focus({ preventScroll: true });
     drawTrigger = null;
@@ -916,6 +930,19 @@ function fireSwitch() {
     }, 240);
 }
 
+// Custom full-screen stages lock their focus without affecting the native dialogs.
+function keepFocusInside(overlay) {
+    overlay.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        const targets = [...overlay.querySelectorAll('button, [tabindex="0"]')]
+            .filter(node => !node.hidden && !node.disabled && node.getClientRects().length);
+        const first = targets[0];
+        const last = targets.at(-1);
+        if (event.shiftKey && event.target === first && last) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && event.target === last && first) { event.preventDefault(); first.focus(); }
+    });
+}
+
 function setupLeverControls() {
     let dragging = false, startY = 0;
 
@@ -943,7 +970,11 @@ function setupLeverControls() {
     els.lever.addEventListener('pointercancel', endDrag);
     els.lever.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (pending) fireSwitch(); }
-        if (e.key === 'Escape') cancelDraw();
+    });
+    $('pullConfirm').addEventListener('click', fireSwitch);
+    $('pullCancel').addEventListener('click', cancelDraw);
+    els.pullOverlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); cancelDraw(); }
     });
     els.pullOverlay.addEventListener('pointerdown', (e) => {
         if (e.target === els.pullOverlay) cancelDraw();
@@ -1014,6 +1045,7 @@ async function initApp() {
     setInterval(refreshLabels, 60_000);
 
     document.querySelectorAll('[data-draw]').forEach((btn) => {
+        btn.disabled = !currentPool;
         btn.addEventListener('click', () => gacha(Number(btn.dataset.draw)));
     });
     $('resetBtn').addEventListener('click', resetTracking);
@@ -1026,6 +1058,7 @@ async function initApp() {
     renderSixStarStats();
     renderHistory();
     setupLeverControls();
+    [els.pullOverlay, els.podOverlay, els.revealOverlay].forEach(keepFocusInside);
 }
 
 if (typeof document !== 'undefined') initApp();
