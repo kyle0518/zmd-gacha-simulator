@@ -14,8 +14,8 @@ const pools = getPoolConfig();
 const renewal = pools.renewal;
 const standard = pools.standard;
 
-test('config: current banner is 萬物更新 with verified pool', () => {
-    assert.equal(Object.keys(pools)[0], 'renewal');
+test('config: historical 萬物更新 is still available', () => {
+    assert.equal(renewal.title, '萬物更新');
     assert.equal(renewal.featured6, '祀');
     assert.deepEqual(renewal.units[6].slice(-3), ['祀', '提弗洛斯', '梨諾']);
 });
@@ -79,9 +79,9 @@ test('knife switch: drag angle has resistance and clamps at max', () => {
     assert.ok(SWITCH_TRIGGER_ANGLE < 68);
 });
 
-test('every featured 6-star has a portrait and a face focus point', () => {
+test('legacy portraits and face focus points are still selectable', () => {
     for (const pool of Object.values(pools)) {
-        if (!pool.featured6) continue;
+        if (!pool.featured6 || pool.event) continue;
         assert.ok(config.unitImages[pool.featured6], `${pool.featured6} missing unitImages`);
         assert.ok(config.unitImageFocus[pool.featured6], `${pool.featured6} missing unitImageFocus`);
     }
@@ -130,4 +130,68 @@ test('history export retains banner, token and old unknown rows with spreadsheet
     assert.equal(rows.length, 3);
     assert.equal(rows[1], '"240","活動,""A""","4","B","A","1"');
     assert.equal(rows[2], '"","舊紀錄","5","\'=1+2","",""');
+});
+
+const { parseBulletin, bannerStatus, visiblePity } = require('../app.js');
+test('announced banners use the exact roster, not historical extras', () => {
+    const snapshot = parseBulletin(config.official);
+    assert.ok(snapshot);
+    const first = Object.values(pools)[0];
+    assert.equal(first.event.source, snapshot.source);
+    for (const event of snapshot.events) {
+        const pool = pools[event.key];
+        assert.equal(pool.kind, event.kind);
+        assert.equal(pool.featured6, event.featured6);
+        assert.deepEqual(pool.units[6], event.six);
+        assert.ok(pool.units[4].length && pool.units[5].length);
+        const pity = { ...freshPityState(pool), drawsWithoutFeatured6: 119 };
+        assert.equal(simulateBatch(1, pool, pity, pool.key).records[0].result, event.featured6);
+    }
+});
+
+test('banner windows use the whole final minute in UTC+8 and never imply a precise maintenance end', () => {
+    const snapshot = { source: '0012', checkedAt: '2026-12-16T02:30:00Z' };
+    const event = { source: '0012', startsAt: '2026-11-25T12:00:00+08:00', endsAt: '2026-12-16T11:59:00+08:00' };
+    const status = (date) => bannerStatus({ kind: 'refactor', event }, snapshot, Date.parse(date));
+    assert.equal(status('2026-12-16T03:59:59Z'), '公告檔期');
+    assert.equal(status('2026-12-16T04:00:00Z'), '已結束');
+    event.startsAt = '2026-12-16T12:00:00+08:00';
+    event.endsAt = null;
+    assert.equal(status('2026-12-16T03:59:59Z'), '預告');
+    assert.equal(status('2026-12-16T04:00:00Z'), '至維護前');
+    assert.equal(status('2026-12-18T04:00:00Z'), '待核對');
+    assert.equal(status('2026-12-14T04:00:00Z'), '待核對');
+    event.source = '0011';
+    assert.equal(status('2026-12-16T04:00:00Z'), '過往公告');
+});
+
+test('a malformed bulletin does not become a playable current banner', () => {
+    const snapshot = config.official;
+    for (const changes of [{ schema: 2 }, { source: '../1234' }, { checkedAt: 'yesterday' },
+        { events: [] }, { events: [...snapshot.events, ...snapshot.events] }]) {
+        assert.equal(parseBulletin({ ...snapshot, ...changes }), null);
+    }
+    for (const changes of [{ six: [] }, { title: '' }, { key: 'constructor' },
+        { startsAt: '2026-12-15' }, { estimatedStart: 'true' }, { featured6: '不存在' }]) {
+        const events = snapshot.events.map((event, i) => i ? event : { ...event, ...changes });
+        assert.equal(parseBulletin({ ...snapshot, events }), null);
+    }
+});
+
+test('five and six star counters follow the category; the 120 and 240 milestones stay local', (t) => {
+    t.mock.method(Math, 'random', () => 0.98);
+    const saved = { ...freshPityState(renewal), drawsWithoutFive: 2, drawsWithoutSix: 7,
+        drawsWithoutFeatured6: 40, drawsSinceTokenCounterStart: 64 };
+    const groups = { chartered: { five: 9, six: 65 }, refactor: { five: 3, six: 79 } };
+    const first = visiblePity(renewal, saved, groups);
+    assert.equal(first.drawsWithoutFeatured6, 40);
+    assert.equal(first.drawsSinceTokenCounterStart, 64);
+    const batch = simulateBatch(1, renewal, first, renewal.key);
+    assert.equal(batch.records[0].star, 5);
+    assert.equal(batch.pity.drawsWithoutSix, 66);
+    const other = visiblePity({ kind: 'refactor' }, saved, groups);
+    assert.equal(other.drawsWithoutFive, 3);
+    assert.equal(other.drawsWithoutSix, 79);
+    assert.equal(visiblePity(standard, saved, groups), saved);
+    assert.equal(saved.drawsWithoutFive, 2);
 });

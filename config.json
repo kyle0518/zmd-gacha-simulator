@@ -2,7 +2,7 @@
 	"commonUnits": {
 		"6": [
 			"艾爾黛拉",
-			"俊衛",
+			"駿衛",
 			"別禮",
 			"餘燼",
 			"黎風"
@@ -42,7 +42,7 @@
 		"晝雪": "https://patchwiki.biligame.com/images/zmd/8/89/bilf7bvb0hgcrb69pm71c4jg1mmw7u8.png",
 		"阿列什": "https://patchwiki.biligame.com/images/zmd/6/6a/ghpzulbxkn3ti4w1ohmqnb5yaszgqk7.png",
 		"艾爾黛拉": "https://patchwiki.biligame.com/images/zmd/4/44/eu4b8cro6olz1661ukgxo9hsyzi4vd9.png",
-		"俊衛": "https://patchwiki.biligame.com/images/zmd/4/4f/ao4yyo3hgngno7pfnrpizgre18genzx.png",
+		"駿衛": "https://patchwiki.biligame.com/images/zmd/4/4f/ao4yyo3hgngno7pfnrpizgre18genzx.png",
 		"別禮": "https://patchwiki.biligame.com/images/zmd/8/89/pbn6j6vda7dxfsw24znbtquobklnhdr.png",
 		"餘燼": "https://patchwiki.biligame.com/images/zmd/4/4f/opip8l1ltjgwul2ixz6s4eaihiwzs9k.png",
 		"黎風": "https://patchwiki.biligame.com/images/zmd/5/5d/7flbuypbon8y8m55euyppps60t74ws3.png",
@@ -285,7 +285,7 @@
 		"艾維文娜": "53% 22%",
 		"阿列什": "48% 22%",
 		"佩麗卡": "54% 22%",
-		"俊衛": "47% 22%",
+		"駿衛": "47% 22%",
 		"潔爾佩塔": "46% 22%",
 		"萊萬汀": "47% 22%",
 		"弭弗": "47% 26%",
@@ -298,5 +298,74 @@
 		"洛西": "49% 32%",
 		"湯湯": "42% 32%",
 		"伊馮": "46% 36%"
+	},
+	"official": {
+		"schema": 1,
+		"checkedAt": "2026-12-15T05:12:41+00:00",
+		"source": "0740",
+		"events": [
+			{
+				"source": "0740",
+				"version": "穿越甚大蘑境與你相逢",
+				"title": "緋紅瑰寶",
+				"kind": "refactor",
+				"edition": 1,
+				"featured6": "洛西",
+				"six": [
+					"洛西",
+					"餘燼",
+					"黎風",
+					"艾爾黛拉",
+					"別禮",
+					"駿衛"
+				],
+				"startsAt": "2026-12-16T12:00:00+08:00",
+				"estimatedStart": false,
+				"endsAt": null,
+				"key": "tw-f80e7b373f4d2d54"
+			},
+			{
+				"source": "0740",
+				"version": "穿越甚大蘑境與你相逢",
+				"title": "鍛砧、行囊與蜜糖",
+				"kind": "chartered",
+				"edition": 0,
+				"featured6": "小刻",
+				"six": [
+					"小刻",
+					"明河",
+					"祀",
+					"餘燼",
+					"黎風",
+					"艾爾黛拉",
+					"別禮",
+					"駿衛"
+				],
+				"startsAt": "2026-11-25T12:00:00+08:00",
+				"estimatedStart": true,
+				"endsAt": "2026-12-23T11:59:00+08:00",
+				"key": "tw-aa3afd162552d64f"
+			},
+			{
+				"source": "0740",
+				"version": "穿越甚大蘑境與你相逢",
+				"title": "致每一個飄遊之願",
+				"kind": "refactor",
+				"edition": 1,
+				"featured6": "潔爾佩塔",
+				"six": [
+					"潔爾佩塔",
+					"餘燼",
+					"黎風",
+					"艾爾黛拉",
+					"別禮",
+					"駿衛"
+				],
+				"startsAt": "2026-11-25T12:00:00+08:00",
+				"estimatedStart": true,
+				"endsAt": "2026-12-16T11:59:00+08:00",
+				"key": "tw-abd911f0a63c2f7b"
+			}
+		]
 	}
 }

@@ -16,7 +16,7 @@ const STORAGE_KEY = 'zmd-gacha-simulator:v2';
 
 const DEFAULT_CONFIG = {
     commonUnits: {
-        6: ['艾爾黛拉', '俊衛', '別禮', '餘燼', '黎風'],
+        6: ['艾爾黛拉', '駿衛', '別禮', '餘燼', '黎風'],
         5: ['佩麗卡', '弧光', '艾維文娜', '大潘', '陳千語', '狼衛', '賽希', '晝雪', '阿列什'],
         4: ['秋栗', '卡契爾', '埃特拉', '螢石', '安塔爾']
     },
@@ -34,7 +34,9 @@ let GLOBAL_UNIT_IMAGES = {};
 let GLOBAL_UNIT_IMAGE_FOCUS = {};
 let currentPool = '';
 let poolPityState = {};
-let sharedSixPityNonStandard = 0;
+let sharedPity = newSharedPity();
+let bulletin = null;
+let originalArt = false;
 let totalCost = 0;
 let totalDraws = 0;
 let sixStarCounts = {};
@@ -56,31 +58,96 @@ function buildUnits(extraUnits = {}) {
     };
 }
 
-function normalizeConfig(raw) {
+const TYPES = { chartered: '特許尋訪', refactor: '重構尋訪', standard: '基礎尋訪' };
+const NOTICE = 'https://endfield.gryphline.com/zh-tw/news/';
+const MAX_AGE = 36 * 60 * 60 * 1000;
+
+function newSharedPity() {
+    return { chartered: { five: 0, six: 0 }, refactor: { five: 0, six: 0 } };
+}
+
+function visiblePity(pool, saved, groups) {
+    const group = groups[pool.kind];
+    return group ? { ...saved, drawsWithoutFive: group.five, drawsWithoutSix: group.six } : saved;
+}
+
+function parseBulletin(raw) {
+    if (!raw || raw.schema !== 1 || !/^[0-9]{4,10}$/.test(raw.source)
+        || typeof raw.checkedAt !== 'string' || !Number.isFinite(Date.parse(raw.checkedAt))
+        || !Array.isArray(raw.events) || !raw.events.length || raw.events.length > 256) return null;
+    const keys = new Set();
+    for (const e of raw.events) {
+        if (!e || !/^tw-[0-9a-f]{16}$/.test(e.key) || keys.has(e.key)
+            || !['chartered', 'refactor'].includes(e.kind) || !/^[0-9]{4,10}$/.test(e.source)
+            || ![e.title, e.version, e.featured6].every(s => typeof s === 'string' && s.length && s.length <= 48)
+            || typeof e.estimatedStart !== 'boolean' || !Number.isInteger(e.edition) || e.edition < 0 || e.edition > 99
+            || !Array.isArray(e.six) || e.six.length < 6 || e.six.length > 12
+            || new Set(e.six).size !== e.six.length || !e.six.includes(e.featured6)
+            || !e.six.every(s => typeof s === 'string' && /^[\u3400-\u9fffA-Za-z0-9·・]{1,20}$/.test(s)
+                && !Object.hasOwn(Object.prototype, s))
+            || typeof e.startsAt !== 'string' || !Number.isFinite(Date.parse(e.startsAt)) || !String(e.startsAt).endsWith('+08:00')
+            || (e.endsAt !== null && (!(Date.parse(e.endsAt) > Date.parse(e.startsAt))
+                || !String(e.endsAt).endsWith('+08:00')))) return null;
+        keys.add(e.key);
+    }
+    return raw.events.some(event => event.source === raw.source) ? raw : null;
+}
+
+function bannerStatus(pool, snapshot, now = Date.now()) {
+    const e = pool.event;
+    if (pool.kind === 'standard') return '常駐';
+    if (!snapshot || !e) return '歷史';
+    if (e.endsAt && now >= Date.parse(e.endsAt) + 60000) return '已結束';
+    if (e.source !== snapshot.source) return '過往公告';
+    const age = now - Date.parse(snapshot.checkedAt);
+    if (age > MAX_AGE || age < -600000) return '待核對';
+    if (now < Date.parse(e.startsAt)) return '預告';
+    return e.endsAt ? '公告檔期' : '至維護前';
+}
+
+function dateTW(date) {
+    return new Intl.DateTimeFormat('zh-TW', {
+        timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).format(new Date(date));
+}
+
+function normalizeConfig(raw, now = Date.now()) {
     const config = raw || DEFAULT_CONFIG;
     COMMON_UNITS = config.commonUnits || DEFAULT_CONFIG.commonUnits;
     GLOBAL_UNIT_IMAGES = config.unitImages || {};
     GLOBAL_UNIT_IMAGE_FOCUS = config.unitImageFocus || {};
-    POOL_CONFIG = {};
-    (config.pools || []).forEach((pool, i) => {
-        const key = pool.key || `pool_${i + 1}`;
-        POOL_CONFIG[key] = {
-            key,
-            tabLabel: pool.tabLabel || pool.title || `卡池${i + 1}`,
-            title: pool.title || pool.tabLabel || `卡池${i + 1}`,
-            subtitle: pool.subtitle || '',
-            subtitleColor: pool.subtitleColor || '#f4c542',
-            panelGradient: pool.panelGradient || '',
-            featured6: pool.featured6 || null,
-            infoHtml: pool.infoHtml || '',
-            units: pool.units || buildUnits(pool.extraUnits || {})
+    bulletin = parseBulletin(config.official);
+    const reported = (bulletin?.events || []).map(event => ({
+        key: event.key, title: event.title, tabLabel: event.title, kind: event.kind,
+        subtitle: event.featured6 + ' 獲得機率提升', event,
+        subtitleColor: event.kind === 'chartered' ? '#ffc434' : '#92dfd3',
+        featured6: event.featured6, units: { ...buildUnits(), 6: event.six }
+    }));
+    const rank = pool => {
+        const status = bannerStatus(pool, bulletin, now);
+        const upcoming = status === '預告' ? 4 : 0;
+        return (pool.event.source === bulletin.source ? 0 : 8) + upcoming
+            + (status === '已結束' ? 6 : 0) + (pool.kind === 'refactor' ? 1 : 0);
+    };
+    reported.sort((a, b) => rank(a) - rank(b));
+    POOL_CONFIG = Object.fromEntries(reported.map(pool => [pool.key, pool]));
+    for (const pool of config.pools || []) {
+        if (!pool.key || Object.hasOwn(POOL_CONFIG, pool.key)) continue;
+        POOL_CONFIG[pool.key] = {
+            key: pool.key, kind: pool.key === 'standard' ? 'standard' : 'chartered',
+            tabLabel: pool.tabLabel || pool.title, title: pool.title || pool.tabLabel,
+            subtitle: pool.subtitle || '', subtitleColor: pool.subtitleColor || '#f4c542',
+            featured6: pool.featured6 || null, units: pool.units || buildUnits(pool.extraUnits || {})
         };
-    });
+    }
 }
 
 function getImageCandidates(unitName, poolKey) {
     const pool = POOL_CONFIG[poolKey] || {};
     const explicit = (pool.unitImages && pool.unitImages[unitName]) || GLOBAL_UNIT_IMAGES[unitName];
+    // Original third-party portraits are opt-in, never sourced from announcements.
+    if (!originalArt) return [];
     if (explicit) return [explicit];
     return [`images/${unitName}.png`, `images/${unitName}.webp`, `images/${unitName}.jpg`, `images/${unitName}.jpeg`];
 }
@@ -95,7 +162,8 @@ function saveState() {
     if (!canPersist) return;
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            currentPool, poolPityState, sharedSixPityNonStandard,
+            currentPool, poolPityState, sharedPity, originalArt, bulletinSource: bulletin?.source,
+            sharedSixPityNonStandard: sharedPity.chartered.six,
             totalCost, totalDraws, sixStarCounts, historyRecords,
             skipLever: Boolean(els.skipLeverToggle && els.skipLeverToggle.checked)
         }));
@@ -126,16 +194,30 @@ function loadState() {
         if (!raw) return;
         const s = JSON.parse(raw);
         if (!s || typeof s !== 'object') return;
-        if (Object.hasOwn(POOL_CONFIG, s.currentPool)) currentPool = s.currentPool;
+        // Move to a newly published season once, without resetting any saved counters.
+        if (Object.hasOwn(POOL_CONFIG, s.currentPool) && (!bulletin || s.bulletinSource === bulletin.source)) {
+            currentPool = s.currentPool;
+        }
         for (const k of Object.keys(poolPityState)) {
             poolPityState[k] = restorePity(s.poolPityState?.[k], POOL_CONFIG[k]);
         }
-        sharedSixPityNonStandard = counter(s.sharedSixPityNonStandard, HARD_PITY_SIX - 1);
+        for (const group of Object.keys(sharedPity)) {
+            const oldChartered = group === 'chartered' ? s.sharedSixPityNonStandard : 0;
+            const selected = POOL_CONFIG[s.currentPool];
+            const oldFive = selected?.kind === group ? poolPityState[selected.key].drawsWithoutFive : 0;
+            sharedPity[group] = {
+                five: counter(s.sharedPity?.[group]?.five ?? oldFive, PITY_FIVE - 1),
+                six: counter(s.sharedPity?.[group]?.six ?? oldChartered, HARD_PITY_SIX - 1)
+            };
+        }
+        originalArt = s.originalArt === true;
         totalDraws = counter(s.totalDraws, Math.floor(Number.MAX_SAFE_INTEGER / COST_PER_DRAW));
         totalCost = totalDraws * COST_PER_DRAW;
         for (const [name, stat] of Object.entries(s.sixStarCounts || {})) {
             if (stat && typeof stat === 'object' && !Object.hasOwn(Object.prototype, name)) {
-                sixStarCounts[name] = { draws: counter(stat.draws), tokens: counter(stat.tokens) };
+                const unit = name === '俊衛' ? '駿衛' : name;
+                const old = sixStarCounts[unit] || { draws: 0, tokens: 0 };
+                sixStarCounts[unit] = { draws: old.draws + counter(stat.draws), tokens: old.tokens + counter(stat.tokens) };
             }
         }
         if (Array.isArray(s.historyRecords)) {
@@ -270,6 +352,7 @@ function setVisualGlow(star) {
 }
 
 function updateCharacterVisual(unitName, star, poolKey) {
+    els.characterVisual.dataset.result = 'one';
     els.characterStrip.hidden = true;
     els.characterStrip.innerHTML = '';
     els.characterImage.style.objectPosition = getImageFocus(unitName, poolKey);
@@ -284,13 +367,15 @@ function updateCharacterVisual(unitName, star, poolKey) {
         () => {
             els.characterImage.hidden = true;
             els.characterImage.removeAttribute('src');
-            els.characterPlaceholder.textContent = `${unitName}\n(尚未設定圖片)`;
+            els.characterPlaceholder.textContent = unitName;
             els.characterCaption.textContent = `★${star} ${unitName}`;
             els.characterCaption.style.display = 'inline-flex';
         });
 }
 
 function updateCharacterStrip(records, poolKey) {
+    els.characterVisual.dataset.result = 'ten';
+    els.characterImage.onload = els.characterImage.onerror = null;
     els.characterImage.hidden = true;
     els.characterImage.removeAttribute('src');
     els.characterCaption.style.display = 'none';
@@ -364,6 +449,7 @@ function downloadHistory() {
 }
 
 function renderHistory() {
+    $('historyCount').textContent = historyRecords.length;
     els.exportHistory.disabled = !historyRecords.length;
     els.exportHistory.textContent = historyRecords.length
         ? `匯出最近 ${historyRecords.length} 抽 CSV` : '匯出紀錄 CSV';
@@ -390,47 +476,88 @@ function renderHistory() {
 }
 
 function updatePityIndicator() {
-    const pity = poolPityState[currentPool];
     const pool = POOL_CONFIG[currentPool];
-    if (!pity || !pool) return;
-    const hardCounter = isSharedPool(currentPool) ? sharedSixPityNonStandard : pity.drawsWithoutSix;
-    const lines = [
-        `下一抽六星率：${nextSixRate(pity, pool, currentPool, sharedSixPityNonStandard).toFixed(1)}%`,
-        `剩餘 ${PITY_FIVE - pity.drawsWithoutFive} 次內必得五星以上幹員`,
-        `剩餘 ${HARD_PITY_SIX - hardCounter} 次內必得六星幹員`
+    if (!pool) return;
+    const pity = visiblePity(pool, poolPityState[currentPool], sharedPity);
+    const rate = nextSixRate(pity, pool, currentPool, pity.drawsWithoutSix);
+    els.pityIndicator.replaceChildren();
+    const numbers = [
+        ['下一抽六星率', rate.toFixed(1) + '%'],
+        ['五星以上保底', PITY_FIVE - pity.drawsWithoutFive + ' 抽'],
+        ['六星保底', HARD_PITY_SIX - pity.drawsWithoutSix + ' 抽']
     ];
-    if (pool.featured6) {
-        lines.push(pity.featured6CounterActive
-            ? `僅限一次：${FEATURED_GUARANTEE - pity.drawsWithoutFeatured6} 次內必得 ${pool.featured6}`
-            : `${TOKEN_CYCLE - pity.drawsSinceTokenCounterStart} 次尋訪後可獲得信物`);
+    for (const [label, value] of numbers) {
+        const cell = textEl('div', 'counter');
+        cell.append(textEl('span', '', label), textEl('strong', '', value));
+        els.pityIndicator.append(cell);
     }
-    els.pityIndicator.innerHTML = '';
-    lines.forEach((line, i) => {
-        if (i) els.pityIndicator.appendChild(document.createElement('br'));
-        els.pityIndicator.appendChild(document.createTextNode(line));
-    });
+    const featured = pool.featured6;
+    $('guarantee').textContent = !featured ? '常駐池進度獨立，不含當期限定幹員。'
+        : pity.featured6CounterActive
+            ? `首次保證　${FEATURED_GUARANTEE - pity.drawsWithoutFeatured6} 抽內必得 ${featured}`
+            : `已獲得當期幹員　距離下一枚信物 ${TOKEN_CYCLE - pity.drawsSinceTokenCounterStart} 抽`;
+    $('progress').value = pity.drawsWithoutSix;
 }
 
 function updateCostBadge() {
+    els.costBadge.textContent = `嵌晶玉 ${totalCost.toLocaleString('zh-TW')}　共 ${totalDraws} 抽`;
     const originite = totalCost / 75;
-    els.costBadge.textContent =
-        `使用的嵌晶玉：${totalCost.toLocaleString('zh-TW')}（共 ${totalDraws} 抽）\n約 ${originite.toFixed(2)} 源石 | 約 NT$${(originite * 10.3).toFixed(2)}`;
+    $('costEstimate').textContent = `模擬換算：約 ${originite.toFixed(2)} 源石 ／ NT$${(originite * 10.3).toFixed(2)}（僅供示意）`;
 }
 
 function renderPoolTabs() {
-    els.sidebar.innerHTML = '';
-    Object.values(POOL_CONFIG).forEach((pool) => {
-        const tab = textEl('button', 'pool-tab' + (pool.key === currentPool ? ' active' : ''));
+    els.sidebar.replaceChildren();
+    const all = Object.values(POOL_CONFIG);
+    const ordered = [...all.filter(p => p.event && p.event.source === bulletin?.source),
+        ...all.filter(p => p.kind === 'standard'),
+        ...all.filter(p => p.kind !== 'standard' && (!p.event || p.event.source !== bulletin?.source))];
+    for (const pool of ordered) {
+        const tab = textEl('button', 'pool-tab');
+        tab.tabIndex = pool.key === currentPool ? 0 : -1;
         tab.type = 'button';
         tab.dataset.pool = pool.key;
         tab.setAttribute('aria-pressed', String(pool.key === currentPool));
-        tab.append(
-            textEl('span', 'pool-tab-label', pool.tabLabel),
-            textEl('span', 'pool-tab-sub', pool.featured6 || '常駐尋訪')
-        );
+        tab.append(textEl('span', 'pool-tab-sub', bannerStatus(pool, bulletin) + ' / ' + TYPES[pool.kind]),
+                   textEl('strong', 'pool-tab-label', pool.featured6 || '基礎尋訪'),
+                   textEl('span', 'pool-tab-title', pool.tabLabel));
         tab.addEventListener('click', () => switchPool(pool.key));
         els.sidebar.appendChild(tab);
-    });
+    }
+}
+
+function showCampaign(pool) {
+    els.characterImage.onload = els.characterImage.onerror = null;
+    els.characterImage.removeAttribute('src');
+    els.characterImage.hidden = els.characterStrip.hidden = true;
+    els.characterStrip.replaceChildren();
+    els.characterCaption.style.display = 'none';
+    els.characterPlaceholder.textContent = pool.featured6 || '常駐';
+    els.characterVisual.dataset.result = 'campaign';
+    $('campaignTag').textContent = pool.featured6 ? '★★★★★★  /  PICK UP' : 'STANDARD  /  06';
+    setVisualGlow(0);
+}
+
+function showMetadata(pool) {
+    const e = pool.event;
+    const status = bannerStatus(pool, bulletin);
+    $('category').textContent = TYPES[pool.kind] + (e?.edition ? ' #' + e.edition : '');
+    $('scheduleStatus').textContent = status;
+    els.infoText.textContent = e
+        ? `${dateTW(e.startsAt)}${e.estimatedStart ? '（預計維護後）' : ''} 至 ${e.endsAt ? dateTW(e.endsAt) : '下次維護前'} · UTC+8`
+        : pool.kind === 'standard' ? '固定模擬名單 · 進度獨立' : '歷史卡池，僅供回顧模擬。';
+    $('sourceLink').hidden = !e;
+    if (e) $('sourceLink').href = NOTICE + e.source;
+    $('checkedAt').textContent = bulletin ? '公告核對 ' + dateTW(bulletin.checkedAt) + ' UTC+8' : '無可用的公告快照';
+    $('sourceState').hidden = Boolean(bulletin) && status !== '待核對';
+    $('sourceState').textContent = bulletin
+        ? '上次核對已超過 36 小時或裝置時間異常，請查閱官方公告。'
+        : '公告資料無法驗證，僅顯示本機設定；不代表現正開放。';
+    $('rosterHeading').textContent = pool.title;
+    $('versionName').textContent = e ? '版本：' + e.version : '本機名單';
+    $('sixRoster').textContent = pool.units[6].join('、');
+    $('groupRule').textContent = pool.kind === 'standard' ? '常駐池獨立計數。'
+        : TYPES[pool.kind] + '內共用五星、六星保底。' + (pool.kind === 'refactor'
+            ? '同名重構的首次保證和信物進度會延續。' : '首次保證和信物進度各池獨立。');
 }
 
 function switchPool(poolKey) {
@@ -439,15 +566,16 @@ function switchPool(poolKey) {
     currentPool = poolKey;
     els.infoTitle.textContent = pool.title;
     els.infoSubtitle.textContent = pool.subtitle;
-    els.infoSubtitle.style.color = pool.subtitleColor;
-    els.infoText.innerHTML = pool.infoHtml; // trusted local config only
-    els.infoPanel.style.background = pool.panelGradient;
     document.documentElement.style.setProperty('--pool-accent', pool.subtitleColor);
-    document.querySelectorAll('.pool-tab').forEach((tab) => {
+    document.querySelectorAll('.pool-tab').forEach(tab => {
         const active = tab.dataset.pool === poolKey;
         tab.classList.toggle('active', active);
+        tab.tabIndex = active ? 0 : -1;
         tab.setAttribute('aria-pressed', String(active));
+        if (active) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
+    showCampaign(pool);
+    showMetadata(pool);
     updatePityIndicator();
     saveState();
 }
@@ -460,7 +588,9 @@ function bumpSixStar(name, field) {
 
 function commitBatch(batch, pool, { reveal = true } = {}) {
     poolPityState[pool.key] = batch.pity;
-    sharedSixPityNonStandard = batch.shared;
+    if (sharedPity[pool.kind]) {
+        sharedPity[pool.kind] = { five: batch.pity.drawsWithoutFive, six: batch.shared };
+    }
     totalCost += batch.records.length * COST_PER_DRAW;
     totalDraws += batch.records.length;
 
@@ -506,7 +636,8 @@ function drawInProgress() {
 function gacha(times) {
     const pool = POOL_CONFIG[currentPool];
     if (!pool || drawInProgress()) return;
-    const batch = simulateBatch(times, pool, poolPityState[currentPool], currentPool, sharedSixPityNonStandard);
+    const pity = visiblePity(pool, poolPityState[currentPool], sharedPity);
+    const batch = simulateBatch(times, pool, pity, currentPool, pity.drawsWithoutSix);
 
     if (els.skipLeverToggle.checked) { commitBatch(batch, pool, { reveal: false }); return; }
 
@@ -539,6 +670,7 @@ function playPodTransition(batch, pool) {
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || !els.podOverlay) { showReveal(batch.records, pool); return; }
     els.podOverlay.hidden = false;
+    els.podOverlay.focus({ preventScroll: true });
     els.podOverlay.dataset.star = String(batch.maxStar);
     els.podOverlay.classList.remove('landed');
     void els.podOverlay.offsetWidth;
@@ -548,8 +680,16 @@ function playPodTransition(batch, pool) {
         podTimer = null;
         els.podOverlay.hidden = true;
         els.podOverlay.removeEventListener('click', finish);
+        els.podOverlay.removeEventListener('keydown', skip);
         showReveal(batch.records, pool);
     };
+    const skip = (event) => {
+        if (['Escape', 'Enter', ' '].includes(event.key)) {
+            event.preventDefault();
+            finish();
+        }
+    };
+    els.podOverlay.addEventListener('keydown', skip);
     els.podOverlay.addEventListener('click', finish);
     podTimer = setTimeout(finish, 1550);
 }
@@ -571,16 +711,9 @@ function resetTracking() {
     if (totalDraws && !window.confirm('確定重置所有卡池的花費、保底和紀錄？請先匯出需要保留的紀錄。')) return;
     totalCost = 0; totalDraws = 0;
     sixStarCounts = {}; historyRecords = [];
-    sharedSixPityNonStandard = 0;
+    sharedPity = newSharedPity();
     initPoolState();
-    els.characterImage.onload = els.characterImage.onerror = null;
-    els.characterImage.removeAttribute('src');
-    els.characterStrip.replaceChildren();
-    els.characterImage.hidden = true;
-    els.characterStrip.hidden = true;
-    els.characterCaption.style.display = 'none';
-    els.characterPlaceholder.textContent = 'CHARACTER VISUAL';
-    setVisualGlow(0);
+    showCampaign(POOL_CONFIG[currentPool]);
     renderSixStarStats(); renderHistory(); updatePityIndicator(); updateCostBadge();
     saveState();
 }
@@ -642,7 +775,7 @@ function showReveal(records, pool) {
         if (litCount >= strips.length) presentSixStars(records, strips);
     };
     strips.forEach((strip, i) => strip.addEventListener('click', () => lightStrip(i)));
-    if (reduced) { strips.forEach((_, i) => lightStrip(i)); return; }
+    if (reduced) { finishReveal(); return; }
     strips.forEach((_, i) => revealTimers.push(setTimeout(() => lightStrip(i), 600 + i * 430)));
 }
 
@@ -652,6 +785,8 @@ function presentSixStars(records, strips) {
     const sixes = records.filter((r) => r.star === 6);
     if (!sixes.length) { finishReveal(); return; }
     els.revealSkip.hidden = true;
+    els.revealClose.hidden = false;
+    els.revealClose.focus({ preventScroll: true });
     let idx = 0;
     const next = () => {
         if (idx >= sixes.length) {
@@ -688,7 +823,14 @@ function buildSingleReveal(record) {
 function buildRevealStrip(record) {
     const strip = textEl('div', `reveal-strip rarity-${record.star}`);
     strip.setAttribute('role', 'button');
-    strip.setAttribute('aria-label', `揭示 ${record.result}`);
+    strip.tabIndex = 0;
+    strip.setAttribute('aria-label', `揭示 ${record.star} 星 ${record.result}`);
+    strip.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            strip.click();
+        }
+    });
     const art = buildRevealImage(record, currentPool, 'reveal-strip-art');
     const meta = textEl('div', 'reveal-strip-meta');
     meta.append(
@@ -824,7 +966,7 @@ async function initApp() {
 
     let jsonConfig = null;
     try {
-        const res = await fetch('config.json');
+        const res = await fetch('config.json', { cache: 'no-cache' });
         if (res.ok) jsonConfig = await res.json();
     } catch { jsonConfig = null; }
 
@@ -833,9 +975,43 @@ async function initApp() {
     initPoolState();
     currentPool = Object.keys(POOL_CONFIG)[0] || '';
     if (canPersist) loadState();
-    else $('storageWarning').hidden = false;
+    if (!bulletin || !canPersist) {
+        canPersist = false;
+        $('storageWarning').hidden = false;
+    }
+    $('legacyArt').checked = originalArt;
+    $('legacyArt').addEventListener('change', (event) => {
+        originalArt = event.target.checked;
+        showCampaign(POOL_CONFIG[currentPool]);
+        saveState();
+    });
+    $('openHistory').addEventListener('click', () => $('historyDialog').showModal());
+    $('openRules').addEventListener('click', () => $('rulesDialog').showModal());
+    document.querySelectorAll('[data-close]').forEach(btn => {
+        btn.addEventListener('click', () => btn.closest('dialog').close());
+    });
+    document.querySelector('.sidebar').addEventListener('keydown', e => {
+        if (!e.target.closest('.pool-tab')) return;
+        if (!['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const tabs = [...els.sidebar.querySelectorAll('.pool-tab')];
+        const step = ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : 1;
+        const index = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1
+            : (tabs.indexOf(e.target.closest('.pool-tab')) + step + tabs.length) % tabs.length;
+        tabs[index].focus();
+        tabs[index].click();
+    });
     renderPoolTabs();
     if (currentPool) switchPool(currentPool);
+    const refreshLabels = () => {
+        document.querySelectorAll('.pool-tab').forEach(tab => {
+            const pool = POOL_CONFIG[tab.dataset.pool];
+            tab.querySelector('.pool-tab-sub').textContent = bannerStatus(pool, bulletin) + ' / ' + TYPES[pool.kind];
+        });
+        if (currentPool) showMetadata(POOL_CONFIG[currentPool]);
+    };
+    window.addEventListener('focus', refreshLabels);
+    setInterval(refreshLabels, 60_000);
 
     document.querySelectorAll('[data-draw]').forEach((btn) => {
         btn.addEventListener('click', () => gacha(Number(btn.dataset.draw)));
@@ -856,5 +1032,5 @@ if (typeof document !== 'undefined') initApp();
 
 /* Node test hook (no-op in browser) */
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { nextSixRate, historyCSV, restorePity, computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
+    module.exports = { parseBulletin, bannerStatus, visiblePity, nextSixRate, historyCSV, restorePity, computeSwitchAngle, SWITCH_TRIGGER_ANGLE, simulateBatch, sixRateFor, freshPityState, normalizeConfig, gacha, switchPool, executeDraw, closeReveal, getPoolConfig: () => POOL_CONFIG, getState: () => ({ currentPool, totalCost, totalDraws, historyRecords, poolPityState }) };
 }

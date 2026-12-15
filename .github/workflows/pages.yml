@@ -2,6 +2,15 @@ name: Verify and publish Pages
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Deploy only after a successful dry run and Pages source review
+        required: true
+        type: boolean
+        default: false
+  # Disabled unless the maintainer explicitly sets ZMD_REFRESH to enabled.
+  schedule:
+    - cron: '17 0,8,16 * * *'
 
 permissions:
   contents: read
@@ -12,7 +21,9 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.ZMD_REFRESH == 'enabled')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,6 +36,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      - name: Validate fixtures and fetch official operator notices
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          python scripts/refresh_banners.py --include-live --write
       - name: Run local tests and build an allowlisted artifact
         run: |
           node --test tests/*.test.js
@@ -38,7 +53,10 @@ jobs:
         with:
           path: dist
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish) ||
+       (github.event_name == 'schedule' && vars.ZMD_REFRESH == 'enabled'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

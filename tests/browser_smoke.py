@@ -24,11 +24,32 @@ KEY = "zmd-gacha-simulator:v2"
 def smoke(browser, url, width, height):
     page = browser.new_page(viewport={"width": width, "height": height})
     page.set_default_timeout(5000)
-    errors = []
+    errors, external = [], []
+    page.on("request", lambda req: external.append(req.url) if not req.url.startswith(url) else None)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/*", lambda route: route.continue_()
                if route.request.url.startswith(url) else route.abort())
     page.goto(url)
+    config = json.loads((ROOT / "config.json").read_text())
+    source = config["official"]["source"]
+    events = [e for e in config["official"]["events"] if e["source"] == source]
+    expect(page.locator(".pool-tab.active")).to_have_count(1)
+    selected = page.locator(".pool-tab.active").get_attribute("data-pool")
+    event = next(e for e in events if e["key"] == selected)
+    expect(page.locator("#infoTitle")).to_have_text(event["title"])
+    expect(page.locator("#sourceLink")).to_have_attribute("href", "https://endfield.gryphline.com/zh-tw/news/" + source)
+    expect(page.locator("#checkedAt")).to_contain_text("UTC+8")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#openRules").click()
+    expect(page.locator("#sixRoster")).to_have_text("、".join(event["six"]))
+    expect(page.locator("#legacyArt")).not_to_be_checked()
+    page.keyboard.press("Escape")
+    page.locator(".pool-tab.active").focus()
+    page.keyboard.press("ArrowRight")
+    assert page.locator(".pool-tab.active").get_attribute("data-pool") != selected
+    page.keyboard.press("Home")
+    expect(page.locator("#infoTitle")).to_have_text(event["title"])
+    page.locator('[data-pool="renewal"]').click()
     expect(page.locator("#infoTitle")).to_have_text("萬物更新")
     expect(page.locator("#exportHistory")).to_be_disabled()
     draw = page.locator('[data-draw="1"]')
@@ -66,16 +87,19 @@ def smoke(browser, url, width, height):
     page.reload()
     expect(history).to_have_count(11)
     expect(page.locator("#skipLeverToggle")).to_be_checked()
+    page.locator("#openHistory").click()
     with page.expect_download() as download:
         page.locator("#exportHistory").click()
     text = download.value.path().read_text(encoding="utf-8-sig")
     rows = list(csv.reader(io.StringIO(text)))
     assert len(rows) == 12 and rows[1][:2] == ["11", "冬獵"]
     assert rows[-1][:2] == ["1", "萬物更新"]
+    page.keyboard.press("Escape")
     for _ in range(7):
         ten.click()
     expect(history).to_have_count(80)
     expect(badge).to_contain_text("共 81 抽")
+    page.locator("#openHistory").click()
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.locator("#resetBtn").click()
     expect(history).to_have_count(80)
@@ -99,8 +123,21 @@ def smoke(browser, url, width, height):
     page.locator('[data-pool="standard"]').click()
     expect(page.locator("#pityIndicator")).to_contain_text("0.8%")
 
+    # A new, unknown operator needs no externally loaded image.
+    page.locator(".pool-tab").first.click()
+    page.locator("#skipLeverToggle").check()
+    ten.click()
+    expect(page.locator(".character-tile-fallback")).to_have_count(10)
+    expect(history.first).to_contain_text(event["title"])
+    assert not external, external
     # A temporary config failure may not wipe the user's other banners.
     before = page.evaluate("key => localStorage.getItem(key)", KEY)
+    invalid = {**config, "official": {"schema": 1, "events": []}}
+    page.route("**/config.json", lambda route: route.fulfill(json=invalid))
+    page.reload()
+    expect(page.locator("#storageWarning")).to_be_visible()
+    expect(page.locator("#sourceState")).to_contain_text("無法驗證")
+    assert page.evaluate("key => localStorage.getItem(key)", KEY) == before
     page.route("**/config.json", lambda route: route.abort())
     page.reload()
     expect(page.locator("#storageWarning")).to_be_visible()
