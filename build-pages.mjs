@@ -5,7 +5,7 @@ import {join} from 'node:path';
 
 const files = [
   'index.html', 'styles.css', 'app.js', 'config.json',
-  'assets/dispatch-cover.webp', 'assets/dispatch-portraits.webp', 'assets/dispatch-silhouettes.svg',
+  'assets/drop-pod.jpg', 'assets/switch-panel.jpg',
 ];
 
 const config = JSON.parse(readFileSync('config.json', 'utf8'));

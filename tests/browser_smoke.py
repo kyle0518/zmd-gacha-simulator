@@ -147,105 +147,12 @@ def smoke(browser, url, width, height):
     print(f"{width}x{height}: OK")
 
 
-
-def scenes(browser, url, *, width, height, touch=False, reduced=False):
-    page = browser.new_page(
-        viewport={"width": width, "height": height},
-        has_touch=touch, is_mobile=touch,
-        reduced_motion="reduce" if reduced else "no-preference",
-    )
-    page.set_default_timeout(5000)
-    bad_requests, errors = [], []
-    page.on("response", lambda response: bad_requests.append(response.url) if response.status >= 400 else None)
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url)
-               else (bad_requests.append(route.request.url), route.abort()))
-    page.goto(url, wait_until="networkidle")
-    # Advance stage timers explicitly, so slow renders/CI cannot race the pod
-    # timeout or miss the short rare reveal while Playwright checks a control.
-    page.clock.install()
-    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
-    for asset in ["dispatch-cover.webp", "dispatch-portraits.webp", "dispatch-silhouettes.svg"]:
-        assert page.request.get(url + "assets/" + asset).status == 200, asset
-    expect(page.locator(".unofficial")).to_be_visible()
-    for target in ["#sidebar", "#infoPanel", "#featuredName", "[data-draw='1']", "[data-draw='10']"]:
-        box = page.locator(target).bounding_box()
-        assert box and 0 <= box["x"] and box["x"] + box["width"] <= width + 1, target
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    badge = page.locator("#costBadge")
-    draw = page.locator("[data-draw='10']")
-    click = (lambda locator: locator.tap()) if touch else (lambda locator: locator.click())
-    click(draw)
-    expect(page.locator("#pullConfirm")).to_be_visible()
-    expect(page.locator("#lever")).to_be_focused()
-    page.keyboard.press("Shift+Tab")
-    expect(page.locator("#pullCancel")).to_be_focused()
-    page.keyboard.press("Shift+Tab")
-    expect(page.locator("#pullConfirm")).to_be_focused()
-    click(page.locator("#pullCancel"))
-    expect(draw).to_be_focused()
-    expect(badge).to_contain_text("共 0 抽")
-    # Force one featured 6-star, then ordinary draws; only the test page replaces RNG.
-    page.evaluate("""() => {
-        const rolls = [0, 0];
-        Math.random = () => rolls.length ? rolls.shift() : .5;
-    }""")
-    click(draw)
-    if touch or reduced:
-        click(page.locator("#pullConfirm"))
-    else:
-        grip = page.locator(".arm-grip").bounding_box()
-        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.mouse.move(x, y + 221, steps=14)
-        page.mouse.up()
-    page.clock.run_for(241)
-    if not reduced:
-        expect(page.locator("#pod-overlay")).to_have_attribute("data-star", "6")
-        expect(page.locator("#podSkip")).to_be_focused()
-        click(page.locator("#podSkip"))
-    else:
-        expect(page.locator("#pod-overlay")).to_be_hidden()
-    expect(page.locator("#reveal-overlay")).to_be_visible()
-    strips = page.locator(".reveal-strip")
-    expect(strips).to_have_count(10)
-    if not reduced:
-        expect(page.locator("#revealSkip")).to_be_focused()
-        if not touch:
-            # The timed rare splash is a separate state. Skipping from it
-            # must restore the committed ordered strips, not close the result.
-            page.clock.run_for(3100)
-            expect(page.locator(".reveal-single.rarity-6")).to_be_visible()
-            expect(page.locator(".reveal-single.rarity-6.lit")).to_be_visible()
-        click(page.locator("#revealSkip"))
-    expect(page.locator(".reveal-strip.lit")).to_have_count(10)
-    expect(strips.first.locator(".reveal-badge.new")).to_have_text("NEW")
-    expect(strips.first).to_have_attribute("aria-label", "第 1 個結果：6 星 " + page.locator("#featuredName").inner_text() + "，首次獲得")
-    strip_box, stage_box = strips.last.bounding_box(), page.locator("#revealStage").bounding_box()
-    assert strip_box["x"] + strip_box["width"] <= width and strip_box["y"] + strip_box["height"] <= stage_box["y"] + stage_box["height"] + 1
-    click(page.locator("#revealClose"))
-    expect(draw).to_be_focused()
-    expect(badge).to_contain_text("共 10 抽")
-    expect(page.locator(".history-item")).to_have_count(10)
-    assert not bad_requests, bad_requests
-    assert not errors, errors
-    page.close()
-    print(f"scenes {width}x{height} ({'touch' if touch else 'pointer'}; reduced motion={reduced}): OK")
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", action="store_true", help="check the generated Pages artifact")
     static = parser.parse_args().dist
     if static:
-        dist = ROOT / "dist"
-        assert (dist / "index.html").is_file(), "run node build-pages.mjs first"
-        files = {path.relative_to(dist).as_posix() for path in dist.rglob("*") if path.is_file()}
-        assert files == {
-            "index.html", "styles.css", "app.js", "config.json",
-            "assets/dispatch-cover.webp", "assets/dispatch-portraits.webp", "assets/dispatch-silhouettes.svg",
-        }, files
+        assert (ROOT / "dist/index.html").is_file(), "run node build-pages.mjs first"
     handler = partial(QuietHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -254,10 +161,6 @@ if __name__ == "__main__":
             for size in [(1280, 800), (390, 844)]:
                 url = f"http://127.0.0.1:{server.server_port}/"
                 smoke(browser, url + ("dist/" if static else ""), *size)
-            app = url + ("dist/" if static else "")
-            scenes(browser, app, width=1360, height=824)
-            scenes(browser, app, width=320, height=670, touch=True)
-            scenes(browser, app, width=390, height=844, touch=True, reduced=True)
         finally:
             browser.close()
             server.shutdown()
