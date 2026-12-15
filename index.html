@@ -8,6 +8,7 @@
     <meta name="description" content="明日方舟：終末地抽卡模擬器 — 特許尋訪保底、信物與花費統計">
     <title>ZMD 抽卡模擬器</title>
     <link rel="stylesheet" href="styles.css">
+    <script src="cinema.js" defer></script>
     <script src="app.js" defer></script>
 </head>
 <body>
@@ -61,7 +62,10 @@
                 <a id="artCredit" href="https://endfield.gryphline.com/zh-tw/operator" target="_blank" rel="noreferrer noopener" hidden>官方圖片來源 ↗</a>
             </div>
             <div class="recruitment">
-                <label class="skip-toggle"><input type="checkbox" id="skipLeverToggle"> 跳過動畫</label>
+                <div class="draw-options">
+                    <label class="skip-toggle" title="從官方圖檔站預載本池公開名單，不按抽取結果請求圖片"><input type="checkbox" id="showPortraits" aria-describedby="resultArtStatus"> 預載官方立繪</label>
+                    <label class="skip-toggle"><input type="checkbox" id="skipLeverToggle"> 跳過動畫</label>
+                </div>
                 <div class="draw-btn-row">
                     <button class="draw-btn" type="button" data-draw="1" disabled>
                         <small>嵌晶玉 ×500</small><span><b>01</b> 尋訪一次</span>
@@ -125,27 +129,12 @@
         <button id="pullSkip" type="button">跳過演出 <span aria-hidden="true">»</span></button>
     </div>
     <div class="switch-scene">
+        <canvas id="deck" aria-hidden="true"></canvas>
         <div class="switch-panel">
-            <svg class="console-track" viewBox="0 0 480 560" aria-hidden="true" preserveAspectRatio="none">
-                <path class="console-gutter" d="M44 548 134 383 156 318 248 262 302 85 341 10"/>
-                <path class="console-trace" d="M44 548 134 383 156 318 248 262 302 85 341 10"/>
-            </svg>
-            <div class="switch-plate" aria-hidden="true"></div>
-            <div class="switch-service" aria-hidden="true"><i></i><i></i><i></i><span>01 · AUX</span></div>
-            <div class="switch-slots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-            <div class="switch-vents" aria-hidden="true"></div>
-            <div class="switch-labels" aria-hidden="true">
-                <strong>LINK STATUS</strong><span>RECRUITMENT / 01</span>
-                <i></i><span>AWAITING INPUT</span>
-            </div>
-            <div class="switch-bay" aria-hidden="true"><i></i><i></i></div>
             <div id="lever" class="switch-arm" role="button" tabindex="0"
                  aria-label="向下拉動閘刀，或按 Enter 開啟尋訪">
-                <div class="arm-bar"></div>
-                <div class="arm-grip"></div>
+                <span class="arm-grip"></span>
             </div>
-            <div class="switch-pivot" aria-hidden="true"></div>
-            <div class="switch-scale" aria-hidden="true"><span>STANDBY</span><span>DEPLOY</span></div>
         </div>
     </div>
     <div class="pull-actions">
@@ -155,38 +144,7 @@
 </div>
 
 <div id="pod-overlay" tabindex="-1" hidden role="dialog" aria-modal="true" aria-label="軌道投放">
-    <div class="pod-shot pod-orbit" data-shot="orbit" aria-hidden="true">
-        <div class="orbit-limb"></div>
-        <div class="orbit-platform"><i></i><i></i><i></i></div>
-        <div class="orbit-exits"><i></i><i></i><i></i></div>
-    </div>
-    <div class="pod-shot pod-atmosphere" data-shot="descent" aria-hidden="true" hidden>
-    <div class="pod-planet" aria-hidden="true"></div>
-    <div class="pod-clouds pod-clouds-far" aria-hidden="true"></div>
-    <svg class="pod-vapor" viewBox="0 0 560 360" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-            <linearGradient id="cloudBank" x2=".25" y2="1">
-                <stop stop-color="#e7e9e2" stop-opacity=".78"/>
-                <stop offset=".53" stop-color="#d2dfd9" stop-opacity=".37"/>
-                <stop offset="1" stop-color="#6a8688" stop-opacity=".03"/>
-            </linearGradient>
-        </defs>
-        <path fill="url(#cloudBank)" d="M-10 78Q27 47 64 62Q109 0 151 38Q197 14 225 43Q268 35 309 61Q372 37 416 70Q462 27 492 54Q536 43 575 92L564 128Q482 116 453 128Q386 111 313 130Q275 112 232 138Q173 159 125 123Q64 145 37 120L-10 133Z"/>
-        <path fill="url(#cloudBank)" d="M-10 224Q37 194 70 217Q103 173 139 200Q172 166 199 201Q233 186 271 211Q315 170 348 197Q396 154 438 196Q483 197 509 191Q548 201 575 240L575 291Q500 268 461 279Q398 253 360 284Q318 282 274 265Q237 288 213 271Q144 302 113 275Q56 286 -10 270Z"/>
-        <path fill="#dfe8df" opacity=".22" d="M-13 176Q33 148 74 163Q92 145 117 152Q147 133 197 150Q241 134 272 151Q309 132 363 159Q401 118 433 143Q460 136 498 159Q521 135 574 158L570 179Q520 169 477 176Q421 165 377 186Q337 168 300 189Q256 168 225 188Q192 170 152 187Q108 176 61 186Q33 168 -13 193Z"/>
-    </svg>
-    <div class="pod-trails" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-    <div class="pod-capsule" aria-hidden="true"><span class="pod-window"></span></div>
-    <div class="pod-clouds pod-clouds-near" aria-hidden="true"></div>
-    </div>
-    <div class="pod-shot pod-ground" data-shot="ground" aria-hidden="true" hidden>
-        <div class="ground-machine far-left"></div>
-        <div class="ground-machine near-left"></div>
-        <div class="ground-machine near-right"></div>
-        <div class="ground-machine far-right"></div>
-        <div class="ground-machine ground-lead"><i>01 / CARGO</i></div>
-        <div class="ground-scan"></div>
-    </div>
+    <canvas id="flight" aria-hidden="true"></canvas>
     <div class="overlay-header">
         <div><b aria-hidden="true">//</b> 軌道投放 <span>ORBITAL DROP</span></div>
         <button id="podSkip" type="button">跳過演出 <kbd aria-hidden="true">Esc</kbd></button>

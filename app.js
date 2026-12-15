@@ -311,7 +311,8 @@ function resultPortraitPlan(pool) {
 
 function updateResultArtStatus() {
     const available = officialArtEnabled && Boolean(bulletin);
-    $('resultArtToggle').disabled = !available;
+    $('resultArtToggle').disabled = $('showPortraits').disabled = !available;
+    $('showPortraits').checked = $('resultArtToggle').checked = resultArtEnabled;
     $('resultArtStatus').textContent = !available ? '需啟用官方卡池圖片，且公告資料須可核對。'
         : !resultArtEnabled ? '預設關閉；只在同意後預載卡池公開名單。'
         : !resultArtPlan.length ? '此卡池沒有可核對的立繪。'
@@ -860,16 +861,14 @@ function gacha(times, trigger = document.activeElement) {
     pending = batch;
     drawTrigger = trigger;
     els.main.inert = true;
-    els.lever.style.transition = 'none';
-    els.lever.style.transform = 'rotate(0deg)';
-    clearLeverGlow();
     els.pullOverlay.style.display = 'flex';
+    els.lever.style.transform = '';
+    switchView = globalThis.RecruitmentCinema?.mountSwitch(els.pullOverlay, els.lever, SWITCH_LATCH_MS);
     els.lever.focus({ preventScroll: true });
 }
 
 function executeDraw(skipDrop = false) {
-    els.pullOverlay.style.display = 'none';
-    clearLeverGlow();
+    closeSwitch();
     if (!pending) return;
     const batch = pending;
     pending = null;
@@ -881,56 +880,63 @@ function executeDraw(skipDrop = false) {
 
 /* Orbital drop-pod segment between the switch and the reveal.
    The explicit skip control always goes directly to the committed results. */
-const ORBIT_RUN_MS = 2750;
 const SWITCH_LATCH_MS = 360;
+const FLIGHT_SHOTS = [['orbit', 1900], ['descent', 2850], ['sky', 1830], ['ground', 2450]];
 let podTimer = null;
+let switchView;
 function playPodTransition(batch, pool) {
     const reduced = typeof window !== 'undefined' && window.matchMedia
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || !els.podOverlay) { showReveal(batch.records, pool); return; }
-    const setShot = (name) => {
-        els.podOverlay.dataset.shot = name;
-        for (const shot of els.podOverlay.querySelectorAll('.pod-shot')) shot.hidden = shot.dataset.shot !== name;
-    };
-    setShot('orbit');
-    els.podOverlay.hidden = false;
-    $('podSkip').focus({ preventScroll: true });
-    els.podOverlay.dataset.star = String(batch.maxStar);
-    els.podOverlay.classList.remove('landed');
-    void els.podOverlay.offsetWidth;
-    els.podOverlay.classList.add('landed');
-    const cuts = [
-        setTimeout(() => setShot('descent'), 550),
-        setTimeout(() => setShot('ground'), 1740)
-    ];
+    const overlay = els.podOverlay;
+    overlay.hidden = false;
+    overlay.dataset.star = String(batch.maxStar);
+    const film = globalThis.RecruitmentCinema?.flight(overlay, batch.records.map(record => record.star));
+    if (!film) {
+        overlay.hidden = true;
+        showReveal(batch.records, pool);
+        return;
+    }
     const skipButton = $('podSkip');
     const finish = (instant) => {
-        cuts.forEach(clearTimeout);
         clearTimeout(podTimer);
         podTimer = null;
-        els.podOverlay.hidden = true;
+        film.stop();
+        overlay.hidden = true;
         skipButton.removeEventListener('click', jump);
-        els.podOverlay.removeEventListener('keydown', skipKey);
+        overlay.removeEventListener('keydown', skipKey);
         showReveal(batch.records, pool, instant);
     };
     const jump = () => finish(true);
     const skipKey = (event) => {
         if (event.key === 'Escape') { event.preventDefault(); jump(); }
     };
-    els.podOverlay.addEventListener('keydown', skipKey);
+    function cut(index) {
+        if (index === FLIGHT_SHOTS.length) return finish(false);
+        const [name, duration] = FLIGHT_SHOTS[index];
+        overlay.dataset.shot = name;
+        film.cut(name, duration);
+        podTimer = setTimeout(() => cut(index + 1), duration);
+    }
+    overlay.addEventListener('keydown', skipKey);
     skipButton.addEventListener('click', jump);
-    podTimer = setTimeout(() => finish(false), ORBIT_RUN_MS);
+    skipButton.focus({ preventScroll: true });
+    cut(0);
+}
+
+function closeSwitch() {
+    switchView?.stop();
+    switchView = null;
+    els.pullOverlay.style.display = 'none';
 }
 
 function cancelDraw() {
     clearTimeout(switchTimer);
     switchTimer = null;
-    els.pullOverlay.classList.remove('switch-fired');
     els.main.inert = false;
     drawTrigger?.focus({ preventScroll: true });
     drawTrigger = null;
-    els.pullOverlay.style.display = 'none';
-    clearLeverGlow();
+    closeSwitch();
     pending = null;
 }
 
@@ -951,8 +957,8 @@ function resetTracking() {
 let revealOpen = false;
 let revealBatch = null;
 let revealTimer = null;
-const RARITY_SCAN_MS = 660;
-const CHAMBER_LIGHTS_MS = 295;
+const RARITY_SCAN_MS = {4: 730, 5: 930, 6: 1450};
+const CHAMBER_LIGHTS_MS = {4: 420, 5: 570, 6: 950};
 
 function cancelRevealTimer() {
     clearTimeout(revealTimer);
@@ -1004,7 +1010,7 @@ function showCurrentCard() {
     els.revealStage.replaceChildren();
     $('resultHints').textContent = records.length === 1 ? '模擬結果' : `第 ${index + 1} / ${records.length} 位`;
     els.revealAnnounce.textContent = '';
-    preview.replaceChildren(...Array.from({length:record.star}, () => textEl('span','rarity-sigil','◆')));
+    preview.replaceChildren(...Array.from({length:record.star}, () => textEl('span','rarity-sigil')));
     preview.hidden = false;
     els.revealNext.hidden = true;
     els.revealSkip.hidden = false;
@@ -1027,14 +1033,15 @@ function showCurrentCard() {
                 els.revealNext.hidden = false;
                 els.revealNext.focus({ preventScroll: true });
             }
-        }, CHAMBER_LIGHTS_MS);
-    }, RARITY_SCAN_MS);
+        }, CHAMBER_LIGHTS_MS[record.star]);
+    }, RARITY_SCAN_MS[record.star]);
 }
 
 function setChamber(record) {
     els.revealOverlay.dataset.scene = 'chamber';
     const chamber = buildSingleReveal(record);
     els.revealStage.replaceChildren(chamber);
+    globalThis.RecruitmentCinema?.chamber(chamber.querySelector('.chamber-structure'));
     return chamber;
 }
 
@@ -1061,7 +1068,6 @@ function buildSingleReveal(record) {
     if (record.tokenObtained) info.appendChild(textEl('div', 'reveal-badge token', `信物 M+${record.tokenIndex}`));
     const room = textEl('div','chamber-structure');
     room.setAttribute('aria-hidden','true');
-    room.append(textEl('i','chamber-ring'),textEl('i','chamber-bulkhead'),textEl('i','chamber-floor'),textEl('i','chamber-sweep'));
     root.append(room, buildRevealMark(record, 'reveal-single-art'), info);
     return root;
 }
@@ -1115,6 +1121,7 @@ function closeReveal() {
     cancelRevealTimer();
     revealOpen = false;
     revealBatch = null;
+    globalThis.RecruitmentCinema?.release();
     $('rarityPreview').hidden = true;
     els.main.inert = false;
     drawTrigger?.focus({ preventScroll: true });
@@ -1127,27 +1134,7 @@ function closeReveal() {
 }
 
 /* ===== Lever ===== */
-function glowClass(star, soft) { return `${soft ? 'pre-glow' : 'glow'}-${Math.min(star, 6)}`; }
-
-function applyLeverGlow(star, soft) {
-    clearLeverGlow();
-    const cls = glowClass(star, soft);
-    els.lever.classList.add(cls);
-    els.leverContainer.classList.add(cls);
-}
-
-function clearLeverGlow() {
-    const all = ['glow-4', 'glow-5', 'glow-6', 'pre-glow-4', 'pre-glow-5', 'pre-glow-6'];
-    els.lever.classList.remove(...all);
-    els.leverContainer.classList.remove(...all);
-}
-
-function updateLeverGlowByProgress(progress, star) {
-    if (progress < 0.3) clearLeverGlow();
-    else applyLeverGlow(star, progress < 0.58);
-}
-
-/* Knife-switch: drag rotates the arm around its pivot with resistance. */
+// Map a vertical drag to crank travel with two stages of resistance.
 const SWITCH_MAX_ANGLE = 68;
 const SWITCH_TRIGGER_ANGLE = 58;
 
@@ -1159,20 +1146,17 @@ function computeSwitchAngle(deltaY) {
     return Math.min(deg, SWITCH_MAX_ANGLE);
 }
 
-function setSwitchAngle(deg, animate) {
-    els.lever.style.transition = animate ? 'transform 300ms cubic-bezier(.3,.16,.23,.97)' : 'none';
-    els.lever.style.transform = `rotate(${deg}deg)`;
+function moveSwitch(progress, animate = false) {
+    if (switchView) switchView.set(progress, pending.maxStar, animate);
+    else els.lever.style.transform = 'translate(-50%, calc(-50% + ' + progress*45 + 'vh)) rotate(9deg)';
 }
 
 function fireSwitch() {
     if (!pending || switchTimer !== null) return;
-    setSwitchAngle(SWITCH_MAX_ANGLE + 4, true);
-    els.pullOverlay.classList.add('switch-fired');
+    moveSwitch(1, true);
     switchTimer = setTimeout(() => {
         switchTimer = null;
-        els.pullOverlay.classList.remove('switch-fired');
         executeDraw();
-        setSwitchAngle(0, false);
     }, SWITCH_LATCH_MS);
 }
 
@@ -1190,30 +1174,30 @@ function keepFocusInside(overlay) {
 }
 
 function setupLeverControls() {
-    let dragging = false, startY = 0;
+    let pointer = null, startY = 0;
 
     els.lever.addEventListener('pointerdown', (e) => {
-        dragging = true; startY = e.clientY;
-        els.lever.setPointerCapture(e.pointerId);
-        els.lever.style.transition = 'none';
-        clearLeverGlow();
+        if (!pending || switchTimer !== null || !e.isPrimary || e.button !== 0) return;
+        pointer = e.pointerId;
+        startY = e.clientY;
+        els.lever.setPointerCapture(pointer);
         e.preventDefault();
     });
     els.lever.addEventListener('pointermove', (e) => {
-        if (!dragging || !pending) return;
-        const angle = computeSwitchAngle(e.clientY - startY);
-        els.lever.style.transform = `rotate(${angle}deg)`;
-        updateLeverGlowByProgress(angle / SWITCH_MAX_ANGLE, pending.maxStar);
-        if (angle >= SWITCH_TRIGGER_ANGLE) { dragging = false; fireSwitch(); }
+        if (pointer !== e.pointerId || !pending || switchTimer !== null) return;
+        const travel = switchView?.travel || innerHeight * .45;
+        const angle = computeSwitchAngle((e.clientY - startY) * 245 / travel);
+        moveSwitch(angle / SWITCH_MAX_ANGLE);
+        if (angle >= SWITCH_TRIGGER_ANGLE) { pointer = null; fireSwitch(); }
     });
-    const endDrag = () => {
-        if (!dragging) return;
-        dragging = false; clearLeverGlow();
-        setSwitchAngle(0, true);
-        setTimeout(() => { els.lever.style.transition = 'none'; }, 300);
+    const endDrag = (e) => {
+        if (pointer !== e.pointerId) return;
+        pointer = null;
+        if (pending && switchTimer === null) moveSwitch(0, true);
     };
-    els.lever.addEventListener('pointerup', endDrag);
-    els.lever.addEventListener('pointercancel', endDrag);
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        els.lever.addEventListener(event, endDrag);
+    }
     els.lever.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (pending) fireSwitch(); }
     });
@@ -1222,7 +1206,6 @@ function setupLeverControls() {
         if (!pending) return;
         clearTimeout(switchTimer);
         switchTimer = null;
-        els.pullOverlay.classList.remove('switch-fired');
         executeDraw(true);
     });
     $('pullCancel').addEventListener('click', cancelDraw);
@@ -1246,7 +1229,6 @@ async function initApp() {
     els.pullOverlay = $('pull-overlay');
     els.revealOverlay = $('reveal-overlay');
     els.podOverlay = $('pod-overlay');
-    els.leverContainer = document.querySelector('.switch-panel');
 
     let jsonConfig = null;
     try {
@@ -1270,12 +1252,14 @@ async function initApp() {
         renderPoolTabs();
         switchPool(currentPool);
     });
-    $('resultArtToggle').checked = resultArtEnabled;
-    $('resultArtToggle').addEventListener('change', (event) => {
-        resultArtEnabled = event.target.checked;
-        prepareResultArt(POOL_CONFIG[currentPool]);
-        saveState();
-    });
+    for (const control of [$('resultArtToggle'), $('showPortraits')]) {
+        control.checked = resultArtEnabled;
+        control.addEventListener('change', () => {
+            resultArtEnabled = control.checked;
+            prepareResultArt(POOL_CONFIG[currentPool]);
+            saveState();
+        });
+    }
     $('cancelSpend').addEventListener('click', () => $('spendDialog').close('cancel'));
     $('confirmSpend').addEventListener('click', () => $('spendDialog').close('confirm'));
     $('spendDialog').addEventListener('close', event => {

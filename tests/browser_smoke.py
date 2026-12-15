@@ -277,7 +277,7 @@ def scenes(browser, url, *, width, height, touch=False, reduced=False):
         x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x, y + 221, steps=14)
+        page.mouse.move(x, y + height * .50, steps=14)
         page.mouse.up()
     page.clock.run_for(361)
     overlay = page.locator("#reveal-overlay")
@@ -286,11 +286,13 @@ def scenes(browser, url, *, width, height, touch=False, reduced=False):
         expect(page.locator("#pod-overlay")).to_have_attribute("data-star", "6")
         expect(page.locator("#podSkip")).to_be_focused()
         expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "orbit")
-        page.clock.run_for(550)
+        page.clock.run_for(1900)
         expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "descent")
-        page.clock.run_for(1190)
+        page.clock.run_for(2850)
+        expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "sky")
+        page.clock.run_for(1830)
         expect(page.locator("#pod-overlay")).to_have_attribute("data-shot", "ground")
-        page.clock.run_for(1000)
+        page.clock.run_for(2440)
         expect(page.locator("#pod-overlay")).to_be_visible()
         page.clock.run_for(12)
         expect(page.locator("#pod-overlay")).to_be_hidden()
@@ -312,10 +314,10 @@ def scenes(browser, url, *, width, height, touch=False, reduced=False):
                 click(page.locator("#revealSkip"))
                 page.clock.run_for(2000)
                 break
-            page.clock.run_for(661)
+            page.clock.run_for(1451 if star == 6 else 731)
             expect(overlay).to_have_attribute("data-scene", "chamber")
             expect(page.locator("#revealNext")).to_be_hidden()
-            page.clock.run_for(296)
+            page.clock.run_for(951 if star == 6 else 421)
             expect(page.locator(".reveal-single.lit .reveal-name")).to_have_text(name)
             expect(page.locator("#revealAnnounce")).to_contain_text(name)
             expect(page.locator("#revealNext")).to_be_focused()
@@ -355,7 +357,7 @@ def scenes(browser, url, *, width, height, touch=False, reduced=False):
         # then closes only on the next deliberate Escape.
         spend_to_lever(page, draw, click)
         click(page.locator("#pullConfirm"))
-        page.clock.run_for(3111)
+        page.clock.run_for(9391)
         expect(overlay).to_have_attribute("data-scene", "scan")
         page.keyboard.press("Escape")
         expect(overlay).to_have_attribute("data-scene", "cards")
@@ -410,7 +412,14 @@ def result_art(browser, url, *, width, height, seed, denied=None):
     expect(page.locator("#resultArtToggle")).not_to_be_checked()
     expect(page.locator("#resultArtStatus")).to_contain_text("預設關閉")
     prefetch_start = len(requests)
-    page.locator("#resultArtToggle").check()
+    if not denied:
+        page.keyboard.press("Escape")
+        page.locator("#showPortraits").check()
+        page.locator("#openRules").click()
+        expect(page.locator("#resultArtToggle")).to_be_checked()
+    else:
+        page.locator("#resultArtToggle").check()
+    expect(page.locator("#showPortraits")).to_be_checked()
     expected_images = 18 if denied else 19
     expect(page.locator("#resultArtStatus")).to_contain_text(f"{expected_images} / 19 張")
     page.wait_for_load_state("networkidle")
@@ -445,6 +454,7 @@ def result_art(browser, url, *, width, height, seed, denied=None):
     assert not stray and not errors, (stray, errors)
     page.locator("#openRules").click()
     page.locator("#resultArtToggle").uncheck()
+    expect(page.locator("#showPortraits")).not_to_be_checked()
     expect(page.locator("#resultArtStatus")).to_contain_text("預設關閉")
     page.keyboard.press("Escape")
     page.reload()
@@ -455,6 +465,38 @@ def result_art(browser, url, *, width, height, seed, denied=None):
     return prefetch
 
 
+def disabled_canvas(browser, url):
+    # A browser can deny all external images and 2D drawing. Results, timing,
+    # focus restoration and simulation history must remain available.
+    page = browser.new_page(viewport={"width": 667, "height": 375})
+    errors, stray, images = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
+    setup_routes(page, url, stray, images, reject_art=True)
+    page.goto(url, wait_until="networkidle")
+    page.clock.install()
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+    page.evaluate("Math.random = () => .02")
+    draw = page.locator('[data-draw="1"]')
+    spend_to_lever(page, draw)
+    page.keyboard.press("Enter")
+    page.clock.run_for(361)
+    expect(page.locator("#pod-overlay")).to_be_hidden()
+    expect(page.locator("#reveal-overlay")).to_have_attribute("data-card-star", "5")
+    expect(page.locator(".rarity-sigil")).to_have_count(5)
+    page.clock.run_for(931)
+    expect(page.locator("#reveal-overlay")).to_have_attribute("data-scene", "chamber")
+    page.clock.run_for(571)
+    expect(page.locator(".reveal-single.lit .reveal-name")).to_be_visible()
+    expect(page.locator("#revealClose")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(draw).to_be_focused()
+    expect(page.locator("#costBadge")).to_contain_text("共 1 抽")
+    assert images and not errors and not stray, (stray, errors)
+    page.close()
+    print("Canvas denied, no CDN, five-star single draw: OK")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", action="store_true", help="check the generated Pages artifact")
@@ -463,7 +505,7 @@ if __name__ == "__main__":
         dist = ROOT / "dist"
         assert (dist / "index.html").is_file(), "run node build-pages.mjs first"
         files = {path.relative_to(dist).as_posix() for path in dist.rglob("*") if path.is_file()}
-        assert files == {"index.html", "styles.css", "app.js", "config.json"}, files
+        assert files == {"index.html", "styles.css", "cinema.js", "app.js", "config.json"}, files
     handler = partial(QuietHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -477,6 +519,7 @@ if __name__ == "__main__":
             scenes(browser, app, width=320, height=670, touch=True)
             scenes(browser, app, width=390, height=844, touch=True, reduced=True)
             blocked_art(browser, app)
+            disabled_canvas(browser, app)
             desktop = result_art(browser, app, width=1280, height=800, seed=.5)
             mobile = result_art(browser, app, width=390, height=844, seed=.99, denied="antal.763c87e4.png")
             assert sorted(desktop) == sorted(mobile), "The fixed selected pool request set must be independent of private draw outcomes"
