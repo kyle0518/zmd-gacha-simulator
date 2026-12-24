@@ -82,11 +82,10 @@ python3 scripts/refresh_banners.py --include-live
 | `--include-live` | 同時核對[已部署的設定](https://kyle0518.github.io/zmd-gacha-simulator/config.json)，合併歷史活動，拒絕回退到較早版本。 |
 | `--write` | 所有檢查成功後才以原子替換更新**本機** `config.json`。與 `--include-live` 併用可重現發佈建置，不會執行 Git 寫入。 |
 
-[Pages 工作流程](.github/workflows/pages.yml)沒有推送觸發器。維護者可依以下步驟啟用：
+[Pages 工作流程](.github/workflows/pages.yml)只由維護者手動觸發，沒有推送或定期排程。
 
 1. 到 **Actions → Verify and publish Pages → Run workflow**，選 `main`，保持 `publish` 未勾選。這會核對公告、建置與測試，僅上傳候選產物，不部署。先比對工作日誌、公告原文與網站路徑。
 2. 確定要切換時，再在 **Settings → Pages** 選 **GitHub Actions**，手動重跑並勾選 `publish`。驗證原網址、核對時間和模擬紀錄。若仍使用分支發佈，推送該分支仍可能更新網站。
-3. 手動發佈驗證後，才選擇是否在儲存庫的 Actions 變數新增 `ZMD_REFRESH=enabled`。排程在 UTC 00:17、08:17、16:17 嘗試執行；未設定時跳過。移除此變數即可暫停，仍可手動預檢。這是設定方式，非網站已啟用排程的聲明。
 
 若來源無法存取、公告格式不明、舊資料遺失、機率欄位改變或測試失敗，Actions 不會部署新產物，保留最後成功版本。工作流程從不自動提交 `main`。切換回分支發佈前，須先檢查該分支內的快照是否比線上版本舊。
 

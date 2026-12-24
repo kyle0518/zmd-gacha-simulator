@@ -8,9 +8,6 @@ on:
         required: true
         type: boolean
         default: false
-  # Disabled unless the maintainer explicitly sets ZMD_REFRESH to enabled.
-  schedule:
-    - cron: '17 0,8,16 * * *'
 
 permissions:
   contents: read
@@ -23,7 +20,7 @@ jobs:
   build:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || vars.ZMD_REFRESH == 'enabled')
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -55,8 +52,7 @@ jobs:
   deploy:
     if: >-
       github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.publish) ||
-       (github.event_name == 'schedule' && vars.ZMD_REFRESH == 'enabled'))
+      github.event_name == 'workflow_dispatch' && inputs.publish
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

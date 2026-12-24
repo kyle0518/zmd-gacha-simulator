@@ -187,14 +187,30 @@ def smoke(browser, url, width, height):
     page.evaluate("([key, data]) => localStorage.setItem(key, data)", [KEY, save])
     page.reload()
     expect(history.first).to_contain_text("舊紀錄")
-    expect(page.locator("#pityIndicator")).to_contain_text("5.8%")
-    page.locator('[data-pool="winterhunt"]').click()
-    expect(page.locator("#pityIndicator")).to_contain_text("5.8%")
+    # A save predating bulletinSource is migrated, then the current notice is
+    # selected. Its category can change with a later official announcement.
+    selected_after_reload = page.locator(".pool-tab.active").get_attribute("data-pool")
+    current_event = next(e for e in events if e["key"] == selected_after_reload)
+    next_rate = page.locator("#pityIndicator .counter").first.locator("strong")
+    expect(next_rate).to_have_text(
+        "5.8%" if current_event["kind"] == "chartered" else "0.8%")
+    # The old non-standard counter belongs only to chartered pools, even if
+    # today's first notice is refactor. Check both historical chartered pools.
+    for key in ("renewal", "winterhunt"):
+        page.locator(f'[data-pool="{key}"]').click()
+        expect(next_rate).to_have_text("5.8%")
+    refactor = next((e for e in config["official"]["events"] if e["kind"] == "refactor"), None)
+    if refactor:
+        page.locator(f'[data-pool="{refactor["key"]}"]').click()
+        expect(next_rate).to_have_text("0.8%")
     page.locator('[data-pool="standard"]').click()
-    expect(page.locator("#pityIndicator")).to_contain_text("0.8%")
+    expect(next_rate).to_have_text("0.8%")
 
-    # A new, unknown operator needs no externally loaded image.
+    # A private draw never initiates external result art by default, whether
+    # the current notice has an independently verified portrait or not.
     page.locator(".pool-tab").first.click()
+    current_key = page.locator(".pool-tab.active").get_attribute("data-pool")
+    current_event = next(e for e in events if e["key"] == current_key)
     page.locator("#skipLeverToggle").check()
     page.wait_for_load_state("networkidle")
     art_before = len(official_requests)
@@ -202,7 +218,7 @@ def smoke(browser, url, width, height):
     page.wait_for_load_state("networkidle")
     assert len(official_requests) == art_before, "A private result initiated a request to the image host"
     expect(page.locator(".character-tile-fallback")).to_have_count(10)
-    expect(history.first).to_contain_text(event["title"])
+    expect(history.first).to_contain_text(current_event["title"])
     assert not external, external
     # A temporary config failure may not wipe the user's other banners.
     before = page.evaluate("key => localStorage.getItem(key)", KEY)
@@ -474,6 +490,9 @@ def disabled_canvas(browser, url):
     page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
     setup_routes(page, url, stray, images, reject_art=True)
     page.goto(url, wait_until="networkidle")
+    # Deliberately exercise a known-art pool, not an arbitrary new notice.
+    page.locator('[data-pool="renewal"]').click()
+    page.wait_for_load_state("networkidle")
     page.clock.install()
     page.clock.pause_at(page.evaluate("Date.now()") + 1000)
     page.evaluate("Math.random = () => .02")

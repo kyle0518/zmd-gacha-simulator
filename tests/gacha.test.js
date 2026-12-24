@@ -81,10 +81,20 @@ test('knife switch: drag angle has resistance and clamps at max', () => {
 
 test('publisher portraits are bound to known operators and announcement art to the exact banner', () => {
     const { artForPool, allowedOfficialImage } = require('../app.js');
-    for (const pool of Object.values(pools)) {
+    // Authored historical pools have verified art. Newly published notices
+    // can legitimately feature an as-yet unknown operator and use fallback.
+    for (const entry of config.pools) {
+        const pool = pools[entry.key];
         if (!pool.featured6) continue;
         const result = artForPool(pool);
         assert.ok(result && allowedOfficialImage(result.portrait) && allowedOfficialImage(result.hero), pool.featured6);
+    }
+    for (const pool of Object.values(pools)) {
+        const result = artForPool(pool);
+        if (!result) continue;
+        for (const url of [result.portrait, result.hero, result.banner].filter(Boolean)) {
+            assert.ok(allowedOfficialImage(url), pool.featured6);
+        }
     }
     const kay = Object.values(pools).find(p => p.featured6 === '小刻');
     assert.ok(kay && artForPool(kay).banner);
@@ -220,4 +230,51 @@ test('result art preloads the fixed roster, deduplicates aliases and never guess
     const plan = resultPortraitPlan({ units: { 6: ['庄方宜','莊方宜','未知幹員','https://example.com/x.png'], 5: ['佩麗卡','佩麗卡'] } });
     assert.deepEqual(plan.map(x => x.name).sort(), ['佩麗卡', '莊方宜'].sort());
     assert.ok(plan.every(x => x.url.startsWith('https://web-static.hg-cdn.com/')));
+});
+
+test('legacy v2 soft pity survives a new chartered or refactor notice independently', () => {
+    const vm = require('node:vm');
+    const sourceText = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const now = Date.parse('2026-12-23T06:00:00Z');
+    const oldSave = { currentPool: 'renewal', totalDraws: 65,
+        sharedSixPityNonStandard: 65,
+        historyRecords: [null, { result: 'A', star: 4 }] };
+    for (const kind of ['chartered', 'refactor']) {
+        const upcoming = { ...config.official.events[0],
+            key: 'tw-0000000000000001', source: '9999', kind,
+            startsAt: '2026-12-23T12:00:00+08:00', endsAt: null };
+        const archival = { ...upcoming, key: 'tw-0000000000000002',
+            source: '8888', kind: 'refactor' };
+        const fixture = { ...config, official: {
+            schema: 1, source: '9999', checkedAt: new Date(now).toISOString(),
+            events: [upcoming, archival] } };
+        const context = vm.createContext({
+            fixture, now,
+            localStorage: { getItem: () => JSON.stringify(oldSave) }
+        });
+        vm.runInContext(sourceText, context);
+        const actual = vm.runInContext(`(() => {
+            normalizeConfig(fixture, now);
+            initPoolState();
+            currentPool = Object.keys(POOL_CONFIG)[0];
+            els.skipLeverToggle = {};
+            canPersist = true;
+            loadState();
+            const rate = key => {
+                const pool = POOL_CONFIG[key];
+                const pity = visiblePity(pool, poolPityState[key], sharedPity);
+                return nextSixRate(pity, pool, key, pity.drawsWithoutSix);
+            };
+            return JSON.stringify({
+                currentPool, totalDraws, historyRecords,
+                rates: [rate(currentPool), rate('renewal'), rate('winterhunt'),
+                    rate('tw-0000000000000002'), rate('standard')]
+            });
+        })()`, context);
+        assert.deepEqual(JSON.parse(actual), {
+            currentPool: upcoming.key, totalDraws: 65,
+            historyRecords: [{ result: 'A', star: 4 }],
+            rates: [kind === 'chartered' ? 5.8 : 0.8, 5.8, 5.8, 0.8, 0.8]
+        });
+    }
 });
