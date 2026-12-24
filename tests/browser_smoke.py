@@ -12,6 +12,7 @@ import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
@@ -53,6 +54,9 @@ def setup_routes(page, url, failures, images, reject_art=False, use_roster=False
         req = route.request
         if req.url.startswith(url):
             return route.continue_()
+        if req.url.startswith("https://web-news.gryphline.com/api/bulletin?"):
+            # Ordinary UI tests run entirely offline; exercise the bundled-snapshot path.
+            return route.abort()
         if req.resource_type != "image" or not OFFICIAL.fullmatch(req.url):
             failures.append(req.url)
             return route.abort()
@@ -481,6 +485,90 @@ def result_art(browser, url, *, width, height, seed, denied=None):
     return prefetch
 
 
+def live_news(browser, url, interact=False):
+    """Exercise news -> real UI -> offline restore; no external connection."""
+    page = browser.new_page()
+    bad, images = [], []
+    setup_routes(page, url, bad, images)
+    source, title = "823456", "「測試遠景」版本更新說明"
+    meta = dict(cid=source, title=title, tab="notices", sticky=False, displayTime=4800000000)
+    def section(name, kind, who):
+        label = f"「{name}」{kind}尋訪"
+        return (f"<p>{label} · 開放時間：「測試遠景」版本更新後 ～ 版本更新維護前</p>"
+                f"<p>· 尋訪說明：{label}中，6星幹員【{who}】獲得機率提升。 "
+                f"{label}中，全部可能出現的6星幹員包括：{who}/餘燼/黎風/艾爾黛拉/別禮/駿衛。</p>")
+    article = dict(meta, data="<p>Asia伺服器：2199/12/01 07:00 ~ 2199/12/01 12:00 (UTC+8)</p>"
+                   + section("測試新特許", "特許", "無圖新角") + section("測試新重構", "重構", "另位幹員"))
+    def rate(k):
+        n = f"「{k}헤드헌팅」에서"
+        return (n+"6성오퍼레이터를획득할기본확률은 0.8000% 최대80회 "+n+"5성오퍼레이터를획득할기본확률은 8.0000% "
+                +n+"4성오퍼레이터를획득할기본확률은 91.2000% 최대10회 연속65회 5.0000%씩증가 50.0000% 120회 240회")
+    rates = dict(cid="2664", data=" ".join(rate(k) for k in ("특별허가","재구축","기초")))
+    by_path = {"/api/bulletin":dict(list=[meta], current=1, pageSize=9, total=1),
+               "/api/bulletin/"+source:article, "/api/bulletin/2664":rates}
+    calls, offline = [], False
+    def news(route):
+        req = route.request
+        u = urlsplit(req.url)
+        assert u.netloc == "web-news.gryphline.com" and u.path in by_path
+        assert req.method == "GET" and not req.post_data and not req.header_value("cookie") and not req.header_value("referer")
+        expected = {"code":["arknights_endfield_official"], "lang":["ko-kr" if u.path.endswith("/2664") else "zh-tw"]}
+        if u.path == "/api/bulletin":
+            expected.update(page=["1"], pageSize=["9"])
+        assert parse_qs(u.query) == expected
+        calls.append(u.path)
+        if offline:
+            return route.abort()
+        return route.fulfill(json=dict(code=0, data=by_path[u.path]),
+                             headers={"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"})
+    page.route("https://web-news.gryphline.com/api/bulletin**", news)
+    page.add_init_script("""if (!localStorage.getItem('zmd-gacha-simulator:v2')) {
+      localStorage.setItem('zmd-gacha-simulator:v2', JSON.stringify({bulletinSource:'0000',currentPool:'renewal',
+       totalDraws:65,sharedSixPityNonStandard:65,historyRecords:[{star:4,result:'原紀錄'}]}));}""")
+    if interact:
+        # Delay only mocked CMS fetches until a real user gesture has switched pools.
+        page.add_init_script("""(() => {
+          const original = window.fetch.bind(window);
+          const gate = new Promise(resolve => { window.releaseMockNews = resolve; });
+          window.fetch = (input, options) => String(input).startsWith('https://web-news.gryphline.com/api/bulletin')
+            ? gate.then(() => original(input, options)) : original(input, options);
+        })();""")
+    page.goto(url)
+    if interact:
+        page.locator('[data-pool="renewal"]').click()
+        expect(page.locator("#infoTitle")).to_have_text("萬物更新")
+        assert not calls
+        page.evaluate("window.releaseMockNews()")
+        expect(page.locator("#applyNews")).to_be_visible()
+        expect(page.locator("#infoTitle")).to_have_text("萬物更新")
+        expect(page.locator("#historyList")).to_contain_text("原紀錄")
+        page.locator("#applyNews").click()
+    expect(page.locator("#infoTitle")).to_have_text("測試新特許")
+    expect(page.locator("#checkedAt")).to_contain_text("本次已核對")
+    expect(page.locator("#artFallback")).to_have_text("沒有可驗證的官方圖片")
+    expect(page.locator("#historyList")).to_contain_text("原紀錄")
+    counter = page.locator("#pityIndicator .counter").first.locator("strong")
+    expect(counter).to_have_text("5.8%")
+    page.locator(".pool-tab").filter(has_text="測試新重構").click()
+    expect(counter).to_have_text("0.8%")
+    assert set(calls) == set(by_path)
+    cached = page.evaluate("localStorage.getItem('zmd:verified-official-bulletins:v1')")
+    assert json.loads(cached)["source"] == source
+    offline = True
+    page.reload()
+    if interact:
+        page.evaluate("window.releaseMockNews()")
+    expect(page.locator("#sourceState")).to_contain_text("本次未能核對")
+    expect(page.locator("#checkedAt")).to_contain_text("上次公告核對")
+    expect(page.locator("#infoTitle")).to_have_text("測試新重構")
+    expect(page.locator("#historyList")).to_contain_text("原紀錄")
+    expect(counter).to_have_text("0.8%")
+    assert page.evaluate("localStorage.getItem('zmd:verified-official-bulletins:v1')") == cached
+    assert not bad
+    page.close()
+    print(f"Mock official live API -> {'manual apply after interaction' if interact else 'startup UI'} -> offline restore: OK")
+
+
 def disabled_canvas(browser, url):
     # A browser can deny all external images and 2D drawing. Results, timing,
     # focus restoration and simulation history must remain available.
@@ -524,7 +612,7 @@ if __name__ == "__main__":
         dist = ROOT / "dist"
         assert (dist / "index.html").is_file(), "run node build-pages.mjs first"
         files = {path.relative_to(dist).as_posix() for path in dist.rglob("*") if path.is_file()}
-        assert files == {"index.html", "styles.css", "cinema.js", "app.js", "config.json"}, files
+        assert files == {"index.html", "styles.css", "cinema.js", "live-bulletins.js", "app.js", "config.json"}, files
     handler = partial(QuietHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as p:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -534,6 +622,8 @@ if __name__ == "__main__":
                 url = f"http://127.0.0.1:{server.server_port}/"
                 smoke(browser, url + ("dist/" if static else ""), *size)
             app = url + ("dist/" if static else "")
+            live_news(browser, app)
+            live_news(browser, app, interact=True)
             scenes(browser, app, width=1360, height=824)
             scenes(browser, app, width=320, height=670, touch=True)
             scenes(browser, app, width=390, height=844, touch=True, reduced=True)

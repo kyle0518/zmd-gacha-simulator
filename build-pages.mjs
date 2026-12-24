@@ -4,7 +4,7 @@ import simulator from './app.js';
 import {join} from 'node:path';
 
 const files = [
-  'index.html', 'styles.css', 'cinema.js', 'app.js', 'config.json',
+  'index.html', 'styles.css', 'cinema.js', 'live-bulletins.js', 'app.js', 'config.json',
 ];
 
 const config = JSON.parse(readFileSync('config.json', 'utf8'));

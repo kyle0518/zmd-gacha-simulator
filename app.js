@@ -34,6 +34,9 @@ let currentPool = '';
 let poolPityState = {};
 let sharedPity = newSharedPity();
 let bulletin = null;
+let liveNotice = null;
+let pendingLiveSnapshot = null;
+let archivedPoolPity = {};
 let officialArtEnabled = true;
 let resultArtEnabled = false;
 let drawProposal = null;
@@ -385,7 +388,7 @@ function saveState() {
     if (!canPersist) return;
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            currentPool, poolPityState, sharedPity, officialArtEnabled, resultArtEnabled, bulletinSource: bulletin?.source,
+            currentPool, poolPityState: { ...archivedPoolPity, ...poolPityState }, sharedPity, officialArtEnabled, resultArtEnabled, bulletinSource: bulletin?.source,
             sharedSixPityNonStandard: sharedPity.chartered.six,
             totalCost, totalDraws, sixStarCounts, historyRecords,
             skipLever: Boolean(els.skipLeverToggle && els.skipLeverToggle.checked)
@@ -420,6 +423,12 @@ function loadState() {
         // Move to a newly published season once, without resetting any saved counters.
         if (Object.hasOwn(POOL_CONFIG, s.currentPool) && (!bulletin || s.bulletinSource === bulletin.source)) {
             currentPool = s.currentPool;
+        }
+        // A browser may lose its separate news cache. Never erase saved progress for a
+        // temporarily unavailable event when saving draws made on the fallback snapshot.
+        for (const [k,p] of Object.entries(s.poolPityState || {})) {
+            if (/^tw-[0-9a-f]{16}$/.test(k) && !Object.hasOwn(poolPityState,k))
+                archivedPoolPity[k] = restorePity(p, { featured6: true });
         }
         for (const k of Object.keys(poolPityState)) {
             poolPityState[k] = restorePity(s.poolPityState?.[k], POOL_CONFIG[k]);
@@ -749,10 +758,15 @@ function showMetadata(pool) {
         : pool.kind === 'standard' ? '固定模擬名單 · 進度獨立' : '歷史卡池，僅供回顧模擬。';
     $('sourceLink').hidden = !e;
     if (e) $('sourceLink').href = NOTICE + e.source;
-    $('checkedAt').textContent = bulletin ? '公告核對 ' + dateTW(bulletin.checkedAt) + ' UTC+8' : '無可用的公告快照';
-    $('sourceState').hidden = Boolean(bulletin) && status !== '待核對';
+    $('checkedAt').textContent = bulletin
+        ? (liveNotice === true ? '本次已核對官方公告 ' : '上次公告核對 ') + dateTW(bulletin.checkedAt) + ' UTC+8'
+        : '無可用的公告快照';
+    $('sourceState').hidden = Boolean(bulletin) && liveNotice === true && status !== '待核對';
     $('sourceState').textContent = bulletin
-        ? '上次核對已超過 36 小時或裝置時間異常，請查閱官方公告。'
+        ? (pendingLiveSnapshot ? '有新的官方公告，為免中斷本次操作，尚未切換卡池。'
+            : liveNotice === 'checking' ? '正在向官方核對；你可以先使用上次快照。'
+            : liveNotice === false ? '本次未能核對官方公告，顯示上次快照；請以公告原文為準。'
+            : '上次核對已超過 36 小時或裝置時間異常，請查閱官方公告。')
         : '公告資料無法驗證，僅顯示本機設定；不代表現正開放。';
     $('rosterHeading').textContent = pool.title;
     $('versionName').textContent = e ? '版本：' + e.version : '本機名單';
@@ -946,6 +960,7 @@ function resetTracking() {
     totalCost = 0; totalDraws = 0;
     sixStarCounts = {}; historyRecords = [];
     sharedPity = newSharedPity();
+    archivedPoolPity = {};
     initPoolState();
     showCampaign(POOL_CONFIG[currentPool]);
     renderSixStarStats(); renderHistory(); updatePityIndicator(); updateCostBadge();
@@ -1237,6 +1252,13 @@ async function initApp() {
     } catch { jsonConfig = null; }
 
     canPersist = Boolean(jsonConfig && Array.isArray(jsonConfig.pools) && jsonConfig.pools.length);
+    const shipped = canPersist && parseBulletin(jsonConfig.official);
+    let storage;
+    if (shipped) {
+        try { storage = window.localStorage; } catch { /* disabled by browser policy */ }
+        jsonConfig = { ...jsonConfig, official: LiveBulletins.lastVerified(shipped,parseBulletin,storage) };
+        liveNotice = 'checking';
+    }
     normalizeConfig(canPersist ? jsonConfig : DEFAULT_CONFIG);
     initPoolState();
     currentPool = Object.keys(POOL_CONFIG)[0] || '';
@@ -1295,6 +1317,40 @@ async function initApp() {
     };
     window.addEventListener('focus', refreshLabels);
     setInterval(refreshLabels, 60_000);
+
+    if (shipped) {
+        let interacted=false;
+        const touched=()=>{interacted=true;};
+        const signals=['pointerdown','keydown'];
+        for (const key of signals) document.addEventListener(key,touched,{capture:true,once:true});
+        const applyBtn=$('applyNews');
+        const applyNews=()=>{
+            if (!pendingLiveSnapshot || drawInProgress() || document.querySelector('dialog[open]')) return;
+            const previous=bulletin, next=pendingLiveSnapshot, oldPool=currentPool, oldPity=poolPityState;
+            pendingLiveSnapshot=null; applyBtn.hidden=true; liveNotice=true;
+            normalizeConfig({...jsonConfig,official:next});
+            initPoolState();
+            for (const [k,pool] of Object.entries(POOL_CONFIG)) {
+                const prior=oldPity[k] || archivedPoolPity[k];
+                if(prior) poolPityState[k]=restorePity(prior,pool);
+                delete archivedPoolPity[k];
+            }
+            currentPool=previous.source===next.source && Object.hasOwn(POOL_CONFIG,oldPool) ? oldPool : Object.keys(POOL_CONFIG)[0];
+            renderPoolTabs(); switchPool(currentPool);
+        };
+        applyBtn.addEventListener('click',applyNews);
+        LiveBulletins.refresh(shipped,parseBulletin,storage).then(updated=>{
+            if(!updated.live) {liveNotice=false;refreshLabels();return;}
+            if(bulletin.source===updated.snapshot.source && JSON.stringify(bulletin.events)===JSON.stringify(updated.snapshot.events)) {
+                bulletin=updated.snapshot; liveNotice=true; refreshLabels(); return;
+            }
+            pendingLiveSnapshot=updated.snapshot;
+            if(!interacted) applyNews();
+            if(pendingLiveSnapshot) {applyBtn.hidden=false;refreshLabels();}
+        }).catch(()=>{liveNotice=false;refreshLabels();}).finally(()=>{
+            for(const key of signals) document.removeEventListener(key,touched,true);
+        });
+    }
 
     document.querySelectorAll('[data-draw]').forEach((btn) => {
         btn.disabled = !currentPool;

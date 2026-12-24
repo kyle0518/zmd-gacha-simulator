@@ -4,11 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://web-static.hg-cdn.com/endfield/official-v4/_next/static/media/ https://web-static.hg-cdn.com/upload/image/; connect-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://web-static.hg-cdn.com/endfield/official-v4/_next/static/media/ https://web-static.hg-cdn.com/upload/image/; connect-src 'self' https://web-news.gryphline.com/api/bulletin https://web-news.gryphline.com/api/bulletin/; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="description" content="明日方舟：終末地抽卡模擬器 — 特許尋訪保底、信物與花費統計">
     <title>ZMD 抽卡模擬器</title>
     <link rel="stylesheet" href="styles.css">
     <script src="cinema.js" defer></script>
+    <script src="live-bulletins.js" defer></script>
     <script src="app.js" defer></script>
 </head>
 <body>
@@ -46,6 +47,7 @@
             <div class="info-subtitle" id="infoSubtitle"></div>
             <div class="schedule" id="infoText"></div>
             <p id="sourceState" role="status" hidden></p>
+            <button id="applyNews" type="button" hidden>套用新卡池</button>
             <div class="pity-indicator" id="pityIndicator"></div>
             <progress id="progress" aria-label="累積未抽中六星次數" max="80" value="0"></progress>
         </section>
